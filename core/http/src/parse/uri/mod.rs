@@ -29,7 +29,10 @@ pub fn authority_from_str(s: &str) -> Result<Authority<'_>, Error<'_>> {
 
 #[inline]
 pub fn authority_from_bytes(s: &[u8]) -> Result<Authority<'_>, Error<'_>> {
-    Ok(parse!(authority: RawInput::new(s))?)
+    // SAFETY: `parse!` succeeds only if the parser consumed all of `s`. The
+    // parser only consumes ASCII, so all of `s` is ASCII, which is UTF-8.
+    let (user_info, host, port) = parse!(authority_parts: RawInput::new(s))?;
+    Ok(unsafe { Authority::raw(s.into(), user_info, host, port) })
 }
 
 #[inline]

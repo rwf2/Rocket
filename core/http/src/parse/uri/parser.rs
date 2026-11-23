@@ -9,14 +9,12 @@ use crate::parse::uri::RawInput;
 
 type Result<'a, T> = pear::input::Result<T, RawInput<'a>>;
 
-// SAFETY: Every `unsafe` here comes from bytes -> &str conversions. Since all
-// bytes are checked against tables in `tables.rs`, all of which allow only
-// ASCII characters, these are all safe.
-
-// TODO: We should cap the source we pass into `raw` to the bytes we've actually
-// checked. Otherwise, we could have good bytes followed by unchecked bad bytes
-// since eof() may not called. However, note that we only actually expose these
-// parsers via `parse!()`, which _does_ call `eof()`, so we're externally okay.
+// SAFETY: Every `unsafe` here comes from bytes -> &str conversions of the
+// _entire_ input, `input.start`, which must thus be valid UTF-8. Every parser
+// here but `authority_parts()` must only be called with input that was a
+// `&str` to begin with. `authority_parts()` returns only extents and so may be
+// called with any bytes: its caller must check that the entire input was
+// consumed, and was thus ASCII, before using it as a `&str`.
 
 #[parser(rewind)]
 pub fn complete<I, P, O>(input: &mut Pear<I>, p: P) -> input::Result<O, I>
@@ -55,8 +53,10 @@ pub fn origin<'a>(input: &mut RawInput<'a>) -> Result<'a, Origin<'a>> {
     unsafe { Origin::raw(input.start.into(), path, query) }
 }
 
+type AuthorityParts<'a> = (Option<Extent<&'a [u8]>>, Extent<&'a [u8]>, Option<u16>);
+
 #[parser]
-pub fn authority<'a>(input: &mut RawInput<'a>) -> Result<'a, Authority<'a>> {
+pub fn authority_parts<'a>(input: &mut RawInput<'a>) -> Result<'a, AuthorityParts<'a>> {
     let prefix = take_while(is_reg_name_char)?;
     let (user_info, host, port) = switch! {
         peek(b'[') if prefix.is_empty() => (None, host()?, port()?),
@@ -77,6 +77,12 @@ pub fn authority<'a>(input: &mut RawInput<'a>) -> Result<'a, Authority<'a>> {
         _ => (None, prefix, None),
     };
 
+    (user_info, host, port)
+}
+
+#[parser]
+pub fn authority<'a>(input: &mut RawInput<'a>) -> Result<'a, Authority<'a>> {
+    let (user_info, host, port) = authority_parts()?;
     unsafe { Authority::raw(input.start.into(), user_info, host, port) }
 }
 

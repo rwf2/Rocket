@@ -274,3 +274,32 @@ fn display() {
         "a:b", "a@b", "a?b", "a?b#c",
     }
 }
+
+#[test]
+fn authority_from_bytes() {
+    use crate::uri::Host;
+
+    for (input, domain, port) in [
+        ("", "", None),
+        ("localhost", "localhost", None),
+        ("rocket.rs:443", "rocket.rs", Some(443)),
+        ("[::1]:8080", "[::1]", Some(8080)),
+        ("user@host", "host", None),
+        ("a:b@c:1", "c", Some(1)),
+    ] {
+        let host = Host::parse_bytes(input.as_bytes()).unwrap();
+        assert_eq!((host.domain().as_str(), host.port()), (domain, port), "{input}");
+    }
+
+    assert!(Host::parse_bytes(b"a:b").is_err());
+
+    // Valid prefixes followed by bytes that aren't UTF-8, in every position.
+    for prefix in ["", "a", "rocket.rs", "rocket.rs:80", "[::1]", "a@b", "a:b@c:1"] {
+        for suffix in [&b"\xff"[..], b"\xc3", b"\xc3\x28", b"\xe2\x82", b"\xff\xfe\xfd"] {
+            let mut bytes = prefix.as_bytes().to_vec();
+            bytes.extend(suffix);
+            let error = Host::parse_bytes(&bytes).expect_err("invalid UTF-8");
+            assert!(error.index() <= prefix.len(), "{prefix:?} {suffix:?}");
+        }
+    }
+}
