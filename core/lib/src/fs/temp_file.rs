@@ -210,10 +210,16 @@ impl<'v> TempFile<'v> {
         Ok(())
     }
 
-    /// Persists the temporary file at its temporary path and creates a full
-    /// copy at `path`. The `self.path()` is _not_ updated, unless no temporary
-    /// file existed prior, and the temporary file is _not_ removed. Thus, there
-    /// will be _two_ files with the same contents.
+    /// Persists the temporary file at its current path and creates a copy at
+    /// `path`. If the file is buffered in memory, it is written directly to
+    /// `path` and `self.path()` is updated accordingly.
+    ///
+    /// If `path` is the file's current path, the file is simply persisted.
+    /// Otherwise, ensure that the two paths refer to different files. Copying
+    /// a file to itself via a link, for instance, can truncate the file.
+    ///
+    /// Since the file is persisted before it is copied, it may remain at its
+    /// original path even if the copy fails.
     ///
     /// Unlike [`TempFile::persist_to()`], this method does not incur
     /// cross-device limitations, at the performance cost of a full copy. Prefer
@@ -246,6 +252,14 @@ impl<'v> TempFile<'v> {
     pub async fn copy_to<P>(&mut self, path: P) -> io::Result<()>
         where P: AsRef<Path>
     {
+        // Copying a file to itself would truncate it. If the file is still
+        // where it was left, there's nothing to do. If it isn't, fail before
+        // anything changes.
+        let in_place = self.path() == Some(path.as_ref());
+        if in_place && !fs::metadata(path.as_ref()).await?.is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "path is not a file"));
+        }
+
         match self {
             TempFile::File { path: either, .. } => {
                 let old_path = mem::replace(either, Either::Right(either.to_path_buf()));
@@ -261,6 +275,10 @@ impl<'v> TempFile<'v> {
                     },
                     Either::Right(_) => { /* do nada */ }
                 };
+
+                if in_place {
+                    return Ok(());
+                }
 
                 tokio::fs::copy(&either, path).await?;
             }
@@ -279,9 +297,12 @@ impl<'v> TempFile<'v> {
         Ok(())
     }
 
-    /// Persists the temporary file at its temporary path, creates a full copy
-    /// at `path`, and then deletes the temporary file. `self.path()` is updated
-    /// to `path`.
+    /// Copies the file to `path` via [`TempFile::copy_to()`], removes the
+    /// original, if any, and updates `self.path()` to `path`.
+    ///
+    /// If `path` is the file's current path, the file is simply persisted.
+    /// As with a copy, two different paths must refer to different files.
+    /// Otherwise, the file may be deleted.
     ///
     /// Like [`TempFile::copy_to()`] and unlike [`TempFile::persist_to()`], this
     /// method does not incur cross-device limitations, at the performance cost
@@ -301,6 +322,7 @@ impl<'v> TempFile<'v> {
     ///     # let some_path = std::env::temp_dir().join("some-copy.txt");
     ///     file.move_copy_to(&some_path).await?;
     ///     # assert_eq!(file.path(), Some(&*some_path));
+    ///     # assert_eq!(std::fs::read(&some_path).unwrap(), b"hi");
     ///
     ///     Ok(())
     /// }
@@ -311,6 +333,12 @@ impl<'v> TempFile<'v> {
         where P: AsRef<Path>
     {
         let dest = path.as_ref();
+        // If the data is in memory or the file is already at `dest`, the file
+        // at `dest` is the only one there is: there's nothing to remove.
+        if matches!(self, TempFile::Buffered { .. }) || self.path() == Some(dest) {
+            return self.copy_to(dest).await;
+        }
+
         self.copy_to(dest).await?;
 
         if let TempFile::File { path, .. } = self {
