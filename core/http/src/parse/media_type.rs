@@ -6,6 +6,7 @@ use pear::macros::{parser, switch, parse};
 use pear::parsers::*;
 
 use crate::header::{MediaType, Source};
+use crate::parse::{Indexed, IndexedStr};
 use crate::parse::checkers::{is_whitespace, is_valid_token};
 
 type Input<'a> = pear::input::Pear<pear::input::Cursor<&'a str>>;
@@ -39,22 +40,32 @@ fn media_param<'a>(input: &mut Input<'a>) -> Result<'a, (Extent<&'a str>, Extent
 
 #[parser]
 pub fn media_type<'a>(input: &mut Input<'a>) -> Result<'a, MediaType> {
+    // The source of the media type is only the input it consumes. Copying all
+    // of `input.start` for every media type makes parsing an `Accept` header
+    // quadratic. Extents are relative to `input.start`, so rebase them to
+    // `begin`.
+    let begin = input.start.len() - input.items.len();
+    let rebase = |e: Extent<&str>| -> IndexedStr<'static> {
+        Indexed::Indexed(e.start - begin, e.end - begin)
+    };
+
     let (top, sub, params) = {
         let top = (take_some_while_until(is_valid_token, '/')?, eat('/')?).0;
         let sub = take_some_while_until(is_valid_token, ';')?;
         let params = prefixed_series(';', |i| {
             let param = surrounded(i, media_param, is_whitespace)?;
-            Ok((param.0.into(), param.1.into()))
+            Ok((rebase(param.0), rebase(param.1)))
         }, ';')?;
 
         (top, sub, params)
     };
 
+    let end = input.start.len() - input.items.len();
     MediaType {
         params,
-        source: Source::Custom(Cow::Owned(input.start.to_string())),
-        top: top.into(),
-        sub: sub.into(),
+        source: Source::Custom(Cow::Owned(input.start[begin..end].to_string())),
+        top: rebase(top),
+        sub: rebase(sub),
     }
 }
 

@@ -537,6 +537,14 @@ impl MediaType {
         raw.map(|(k, v)| (k.into(), v))
     }
 
+    /// Returns the number of parameters without iterating through them.
+    pub(crate) fn param_count(&self) -> usize {
+        match &self.params {
+            MediaParams::Static(slice) => slice.len(),
+            MediaParams::Dynamic(vec) => vec.len(),
+        }
+    }
+
     /// Returns the first parameter with name `name`, if there is any.
     #[inline]
     pub fn param<'a>(&'a self, name: &str) -> Option<&'a str> {

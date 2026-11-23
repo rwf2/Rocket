@@ -152,7 +152,7 @@ impl Accept {
                 // Finally, all other things being equal, prefer a media type
                 // with more parameters over one with fewer. IE: text/html; a=b
                 // over text/html.
-                if media_type.params().count() > preferred.params().count() {
+                if media_type.param_count() > preferred.param_count() {
                     preferred = media_type;
                 }
             }
@@ -358,7 +358,7 @@ mod test {
         let expected: MediaType = expect.parse().expect("media type parse");
         let preferred = accept.preferred();
         let actual = preferred.media_type();
-        if *actual != expected {
+        if !actual.exact_eq(&expected) {
             panic!("mismatch for {}: expected {}, got {}", string, expected, actual)
         }
     }
@@ -394,5 +394,16 @@ mod test {
         assert_preference("a/b; v=1; c=2, a/b; v=1", "a/b; v=1; c=2");
         assert_preference("a/b; q=0.5; v=1, a/b; q=0.5; v=1; c=2", "a/b; q=0.5; v=1; c=2");
         assert_preference("a/b; q=0.6; v=1, a/b; q=0.5; v=1; c=2", "a/b; q=0.6; v=1");
+        assert_preference("a/b; v=first, a/b; v=second", "a/b; v=first");
+
+        for (first, second, winner) in [
+            (MediaType::Plain, "text/plain".parse().unwrap(), 0),
+            ("text/plain".parse().unwrap(), MediaType::Plain, 1),
+            (MediaType::Plain, "text/plain; charset=us-ascii".parse().unwrap(), 0),
+            ("text/plain; charset=us-ascii".parse().unwrap(), MediaType::Plain, 0),
+        ] {
+            let accept = Accept::from([first, second]);
+            assert!(std::ptr::eq(accept.preferred(), accept.iter().nth(winner).unwrap()));
+        }
     }
 }

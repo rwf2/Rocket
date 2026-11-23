@@ -87,4 +87,34 @@ mod test {
         assert_parse_eq!("text/html, text/html; q=0.1, text/html; q=0.2",
                          [MediaType::HTML, MediaType::HTML, MediaType::HTML]);
     }
+
+    #[test]
+    fn check_parse_parts() {
+        use crate::header::Source;
+
+        let accept = assert_parse!("a/b;q=0.5, text/html; x=1; y=\"z w\",  c/*");
+        let expected = [
+            ("a", "b", vec![("q", "0.5")], "a/b; q=0.5", "a/b;q=0.5"),
+            ("text", "html", vec![("x", "1"), ("y", "z w")], "text/html; x=1; y=z w",
+                "text/html; x=1; y=\"z w\""),
+            ("c", "*", vec![], "c/*", "c/*"),
+        ];
+
+        assert_eq!(accept.iter().count(), expected.len());
+        for (qmt, (top, sub, params, string, source)) in accept.iter().zip(expected) {
+            let mt = qmt.media_type();
+            assert_eq!(mt.top(), top);
+            assert_eq!(mt.sub(), sub);
+            assert_eq!(mt.params().map(|(k, v)| (k.as_str(), v)).collect::<Vec<_>>(), params);
+            assert_eq!(mt.to_string(), string);
+            assert_eq!(mt.source, Source::Custom(source.to_string().into()));
+        }
+
+        assert_eq!(accept.to_string(), "a/b; q=0.5, text/html; x=1; y=z w, c/*");
+        let ct: crate::ContentType = "text/html; x=1; y=\"z w\"".parse().unwrap();
+        assert_eq!((ct.top().as_str(), ct.sub().as_str()), ("text", "html"));
+        let ct_params: Vec<_> = ct.params().map(|(k, v)| (k.as_str(), v)).collect();
+        assert_eq!(ct_params, [("x", "1"), ("y", "z w")]);
+        assert_eq!(ct.to_string(), "text/html; x=1; y=z w");
+    }
 }
