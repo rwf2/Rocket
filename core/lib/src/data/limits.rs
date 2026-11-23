@@ -285,22 +285,27 @@ impl Limits {
     /// # let s: &[&str] = &[]; assert_eq!(limits.find(s), None);
     /// ```
     pub fn find<S: AsRef<str>, L: AsRef<[S]>>(&self, layers: L) -> Option<ByteUnit> {
-        let layers = layers.as_ref();
-        for j in (1..=layers.len()).rev() {
-            let layers = &layers[..j];
-            let opt = self.limits
-                .binary_search_by(|(k, _)| {
-                    let k_layers = k.as_str().split('/');
-                    k_layers.cmp(layers.iter().map(|s| s.as_ref()))
-                })
-                .map(|i| self.limits[i].1);
-
-            if let Ok(byte_unit) = opt {
-                return Some(byte_unit);
-            }
+        let (first, rest) = layers.as_ref().split_first()?;
+        if rest.is_empty() {
+            return self.get(first);
         }
 
-        None
+        // ASCII-folded UTF-8 bytes sort in the same order as the `Uncased` keys.
+        let lower = |b: u8| b.to_ascii_lowercase();
+        let suffix = rest.iter().flat_map(|s| std::iter::once(b'/').chain(s.as_ref().bytes()));
+        let mut name = first.as_ref().bytes().chain(suffix).map(lower);
+        loop {
+            let exact = self.limits.binary_search_by(|(key, _)| {
+                key.as_str().bytes().map(lower).cmp(name.clone())
+            });
+
+            if let Ok(i) = exact {
+                return Some(self.limits[i].1);
+            }
+
+            // Consume through the last `/`, leaving the parent name for the next search.
+            name.rfind(|&b| b == b'/')?;
+        }
     }
 
     /// Deserialize a `Limits` vector from a map. Ensures that the resulting
@@ -331,5 +336,63 @@ impl<'r> FromRequest<'r> for &'r Limits {
 
     async fn from_request(req: &'r Request<'_>) -> Outcome<Self, Self::Error> {
         Outcome::Success(req.limits())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Limits;
+    use crate::data::ToByteUnit;
+
+    #[test]
+    fn find_matches_get() {
+        let limits = Limits::default()
+            .limit("file", 100.mebibytes())
+            .limit("file/PNG", 1.mebibytes());
+
+        assert_eq!(limits.get("file/png"), Some(1.mebibytes()));
+        assert_eq!(limits.find(["file", "png"]), Some(1.mebibytes()));
+        assert_eq!(limits.find(["file", "PNG/inner"]), Some(1.mebibytes()));
+        assert_eq!(limits.find(["file", "jpeg"]), Some(100.mebibytes()));
+
+        let limits = Limits::new()
+            .limit("file", 100.mebibytes())
+            .limit("file-a", 5.mebibytes())
+            .limit("file-b", 5.mebibytes())
+            .limit("file/png", 1.mebibytes());
+
+        assert_eq!(limits.get("file/png"), Some(1.mebibytes()));
+        assert_eq!(limits.find(["file", "png"]), Some(1.mebibytes()));
+        assert_eq!(limits.find(["cats"]), None);
+        assert_eq!(limits.find::<&str, _>([]), None);
+    }
+
+    #[test]
+    fn find_matches_get_exhaustively() {
+        let names = [
+            "", "file-a", "file-b", "file/PNG", "x/", "\u{e9}", "\u{df}", "x//leaf", "\u{c9}",
+            "/x", "//", "a/b/c",
+        ];
+
+        let mut limits = Limits::default().limit("file", 50.mebibytes());
+        for (i, name) in names.iter().enumerate() {
+            limits = limits.limit(*name, (i + 1).bytes());
+        }
+
+        let layers = [
+            "", "file", "file-a", "x", "X", "png", "FILE/PNG", "\u{e9}", "\u{c9}", "\u{df}", "/",
+            "/x", "x/", "x//leaf", "leaf/inner", "a", "b/c", "A/B",
+        ];
+
+        for a in layers {
+            for b in layers {
+                for c in layers {
+                    for n in 1..=3 {
+                        let layers = &[a, b, c][..n];
+                        assert_eq!(limits.find(layers), limits.get(layers.join("/")), "{layers:?}");
+                    }
+                }
+            }
+        }
     }
 }
