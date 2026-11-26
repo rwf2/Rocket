@@ -128,6 +128,12 @@ function test_contrib() {
 }
 
 function test_core() {
+  # Each feature links a copy of every integration test. Keep line numbers
+  # in backtraces without filling the CI runner's disk with debug info.
+  if [[ "$CI" == "true" ]]; then
+    export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-line-tables-only}"
+  fi
+
   FEATURES=(
     secrets
     tls
