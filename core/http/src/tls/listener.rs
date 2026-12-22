@@ -191,6 +191,12 @@ impl TlsStream {
         loop {
             match self.state {
                 TlsState::Handshaking(ref mut accept) => {
+                    // If the handshake failed, the I/O is gone and `accept` panics
+                    // if polled again, which happens when a connection lingers.
+                    if accept.get_ref().is_none() {
+                        return Poll::Ready(Err(io::ErrorKind::NotConnected.into()));
+                    }
+
                     match futures::ready!(Pin::new(accept).poll(cx)) {
                         Ok(stream) => {
                             if let Some(cert_chain) = stream.get_ref().1.peer_certificates() {
