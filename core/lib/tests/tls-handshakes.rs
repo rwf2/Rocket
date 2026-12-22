@@ -126,6 +126,39 @@ async fn tls_versions() {
 }
 
 #[rocket::async_test]
+async fn failed_handshake_can_be_polled_again() {
+    use std::future::poll_fn;
+    use std::pin::Pin;
+    use rocket::http::{private::Listener, tls};
+    use rocket::tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (cert, key) = (fixture("rsa_sha256_cert"), fixture("rsa_sha256_key"));
+    let mut listener = tls::TlsListener::bind(([127, 0, 0, 1], 0).into(), tls::Config {
+        cert_chain: cert.as_slice(),
+        private_key: key.as_slice(),
+        ciphersuites: ring::default_provider().cipher_suites,
+        prefer_server_order: false,
+        ca_certs: None,
+        mandatory_mtls: false,
+        http2: false,
+    }).await.unwrap();
+
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+
+    let mut stream = poll_fn(|cx| Pin::new(&mut listener).poll_accept(cx)).await.unwrap();
+    let error = stream.read_u8().await.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+    // A lingering connection shuts down its writes and then reads again.
+    stream.shutdown().await.unwrap();
+    let error = stream.read_u8().await.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::NotConnected);
+    let error = stream.write_u8(0).await.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::NotConnected);
+}
+
+#[rocket::async_test]
 async fn configured_ciphers() {
     let provider = rustls::crypto::CryptoProvider {
         cipher_suites: vec![cipher_suite::TLS13_AES_256_GCM_SHA384],
