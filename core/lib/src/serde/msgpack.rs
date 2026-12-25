@@ -68,7 +68,7 @@ pub use rmp_serde::decode::Error;
 ///
 /// To deserialize request body data as MessagePack, add a `data` route
 /// argument with a target type of `MsgPack<T>`, where `T` is some type you'd
-/// like to parse from JSON. `T` must implement [`serde::Deserialize`].
+/// like to parse from MessagePack. `T` must implement [`serde::Deserialize`].
 ///
 /// ```rust
 /// # #[macro_use] extern crate rocket;
@@ -88,8 +88,8 @@ pub use rmp_serde::decode::Error;
 ///
 /// ### Form Guard
 ///
-/// `MsgPack<T>`, as a form guard, accepts value and data fields and parses the
-/// data as a `T`. Simple use `MsgPack<T>`:
+/// To deserialize a multipart data field as MessagePack, simply use
+/// `MsgPack<T>` as the field's type.
 ///
 /// ```rust
 /// # #[macro_use] extern crate rocket;
@@ -108,6 +108,14 @@ pub use rmp_serde::decode::Error;
 ///     /* ... */
 /// }
 /// ```
+///
+/// ### Nesting Limit
+///
+/// Arrays and maps in incoming MessagePack data can be nested at most 192
+/// levels deep. Data that is nested any deeper fails to deserialize with a
+/// [`DepthLimitExceeded`](Error::DepthLimitExceeded) error. As a data guard,
+/// this results in a `400 Bad Request`. As a form field, it results in a `422
+/// Unprocessable Entity`, like any other field that fails to parse.
 ///
 /// ### Incoming Data Limits
 ///
@@ -144,7 +152,7 @@ impl<T> MsgPack<T> {
 
 impl<'r, T: Deserialize<'r>> MsgPack<T> {
     fn from_bytes(buf: &'r [u8]) -> Result<Self, Error> {
-        rmp_serde::from_slice(buf).map(MsgPack)
+        from_slice(buf).map(MsgPack)
     }
 
     async fn from_data(req: &'r Request<'_>, data: Data<'r>) -> Result<Self, Error> {
@@ -247,6 +255,7 @@ impl<T> DerefMut for MsgPack<T> {
 /// Deserialize an instance of type `T` from MessagePack encoded bytes.
 ///
 /// Deserialization is performed in a zero-copy manner whenever possible.
+/// Any bytes following the first value are ignored.
 ///
 /// **_Always_ use [`MsgPack`] to deserialize MessagePack request data.**
 ///
@@ -273,14 +282,128 @@ impl<T> DerefMut for MsgPack<T> {
 ///
 /// # Errors
 ///
-/// Deserialization fails if `v` does not represent a valid MessagePack encoding
-/// of any instance of `T` or if `T`'s `Deserialize` implementation fails
-/// otherwise.
-#[inline(always)]
+/// Deserialization fails if the first value in `v` isn't a valid MessagePack
+/// encoding of a `T`, if arrays and maps in the value are nested more than
+/// 192 levels deep, or if `T`'s `Deserialize` implementation fails otherwise.
 pub fn from_slice<'a, T>(v: &'a [u8]) -> Result<T, Error>
     where T: Deserialize<'a>,
 {
-    rmp_serde::from_slice(v)
+    check_depth(v)?;
+
+    // `rmp_serde` counts an extension as one more level of nesting. Allow
+    // one at the innermost level of an otherwise valid array or map.
+    let mut deserializer = rmp_serde::Deserializer::from_read_ref(v);
+    deserializer.set_max_depth(MAX_DEPTH + 1);
+    T::deserialize(&mut deserializer)
+}
+
+// The first depth rejected by `check_depth()`. Allow 192 nested arrays and maps.
+const MAX_DEPTH: usize = 193;
+
+/// Check the nesting of the first value in `buf` without recursing.
+///
+/// `rmp_serde` doesn't count the map that an enum variant with a value is
+/// encoded as. A type like `enum Expr { Not(Box<Expr>) }` can thus recurse
+/// until the stack overflows. Even when it does count, the default limit of
+/// 1024 can exhaust a worker thread's stack in a debug build.
+///
+/// Leave malformed input and trailing bytes to the deserializer.
+///
+/// FIXME: Remove this extra pass once `rmp_serde` counts each array and map,
+/// including those used to encode enum variants, and excludes extensions.
+/// See https://github.com/3Hren/msgpack-rust/pull/382.
+fn check_depth(mut buf: &[u8]) -> Result<(), Error> {
+    // Each container takes at least one byte. Only arrays and maps nest.
+    if buf.len() < MAX_DEPTH || !matches!(buf[0], 0x80..=0x9f | 0xdc..=0xdf) {
+        return Ok(());
+    }
+
+    // Reads the `len`-byte big-endian integer that follows a marker.
+    fn uint(buf: &[u8], len: usize) -> Option<usize> {
+        Some(buf.get(1..1 + len)?.iter().fold(0, |n, b| n << 8 | *b as usize))
+    }
+
+    // The number of values yet to be read in each array and map being read.
+    let mut open = [0usize; MAX_DEPTH];
+    let mut depth = 0;
+    loop {
+        // The size in bytes of the marker and what follows it and, for an
+        // array or map, the number of values it's made up of.
+        let Some(&marker) = buf.first() else { return Ok(()) };
+        let (size, values) = match marker {
+            // Values in the marker itself: small integers, `nil`, booleans.
+            0x00..=0x7f | 0xc0..=0xc3 | 0xe0..=0xff => (1, None),
+            // Arrays and maps. A map has a key and a value for each entry.
+            0x90..=0x9f => (1, Some((marker & 0x0f) as usize)),
+            0x80..=0x8f => (1, Some((marker & 0x0f) as usize * 2)),
+            0xdc => match uint(buf, 2) { Some(n) => (3, Some(n)), None => return Ok(()) },
+            0xdd => match uint(buf, 4) { Some(n) => (5, Some(n)), None => return Ok(()) },
+            0xde => match uint(buf, 2) { Some(n) => (3, Some(n * 2)), None => return Ok(()) },
+            0xdf => match uint(buf, 4) {
+                Some(n) => (5, Some(n.saturating_mul(2))),
+                None => return Ok(()),
+            },
+            // Strings and binary data.
+            0xa0..=0xbf => (1 + (marker & 0x1f) as usize, None),
+            0xc4 | 0xd9 => match uint(buf, 1) { Some(n) => (n + 2, None), None => return Ok(()) },
+            0xc5 | 0xda => match uint(buf, 2) { Some(n) => (n + 3, None), None => return Ok(()) },
+            0xc6 | 0xdb => match uint(buf, 4) {
+                Some(n) => (n.saturating_add(5), None),
+                None => return Ok(()),
+            },
+            // Extensions: a length, a type, and data.
+            0xc7 => match uint(buf, 1) { Some(n) => (n + 3, None), None => return Ok(()) },
+            0xc8 => match uint(buf, 2) { Some(n) => (n + 4, None), None => return Ok(()) },
+            0xc9 => match uint(buf, 4) {
+                Some(n) => (n.saturating_add(6), None),
+                None => return Ok(()),
+            },
+            0xd4 => (3, None),
+            0xd5 => (4, None),
+            0xd6 => (6, None),
+            0xd7 => (10, None),
+            0xd8 => (18, None),
+            // Integers and floats of 1, 2, 4, and 8 bytes.
+            0xcc | 0xd0 => (2, None),
+            0xcd | 0xd1 => (3, None),
+            0xca | 0xce | 0xd2 => (5, None),
+            0xcb | 0xcf | 0xd3 => (9, None),
+        };
+
+        let Some(rest) = buf.get(size..) else { return Ok(()) };
+        buf = rest;
+
+        if let Some(values) = values {
+            if depth + 1 >= MAX_DEPTH {
+                return Err(Error::DepthLimitExceeded);
+            }
+
+            // A byte below 128 encodes a complete positive fixint. If all
+            // the values are such integers, skip them in one go.
+            if buf.get(..values).is_some_and(<[u8]>::is_ascii) {
+                buf = &buf[values..];
+            } else {
+                open[depth] = values;
+                depth += 1;
+                continue;
+            }
+        }
+
+        // A value was read in full, and so was every array and map that it
+        // was the last value of. The first value is thus done when none are.
+        loop {
+            if depth == 0 {
+                return Ok(());
+            }
+
+            open[depth - 1] -= 1;
+            if open[depth - 1] > 0 {
+                break;
+            }
+
+            depth -= 1;
+        }
+    }
 }
 
 /// Serialize a `T` into a MessagePack byte vector with compact representation.
