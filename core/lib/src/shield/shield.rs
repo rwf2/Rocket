@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use state::InitCell;
 use yansi::Paint;
@@ -62,15 +61,14 @@ use crate::shield::*;
 ///
 /// If TLS is configured and enabled when the application is launched in a
 /// non-debug profile, HSTS is automatically enabled with its default policy and
-/// a warning is logged.
+/// a warning is logged. If the same `Shield` is attached to several instances
+/// of `Rocket`, this is decided independently for each instance.
 ///
 /// To get rid of this warning, explicitly [`Shield::enable()`] an [`Hsts`]
 /// policy.
 pub struct Shield {
     /// Enabled policies where the key is the header name.
     policies: HashMap<&'static UncasedStr, Box<dyn SubPolicy>>,
-    /// Whether to enforce HSTS even though the user didn't enable it.
-    force_hsts: AtomicBool,
     /// Headers pre-rendered at liftoff from the configured policies.
     rendered: InitCell<Vec<Header<'static>>>,
 }
@@ -110,7 +108,6 @@ impl Shield {
     pub fn new() -> Self {
         Shield {
             policies: HashMap::new(),
-            force_hsts: AtomicBool::new(false),
             rendered: InitCell::new(),
         }
     }
@@ -174,17 +171,15 @@ impl Shield {
     }
 
     fn headers(&self) -> &[Header<'static>] {
-        self.rendered.get_or_init(|| {
-            let mut headers: Vec<_> = self.policies.values()
-                .map(|p| p.header())
-                .collect();
+        self.rendered.get_or_init(|| self.policies.values().map(|p| p.header()).collect())
+    }
 
-            if self.force_hsts.load(Ordering::Acquire) {
-                headers.push(Policy::header(&Hsts::default()));
-            }
+    fn default_hsts(&self, rocket: &Rocket<Orbit>) -> Option<Header<'static>> {
+        let force = rocket.config().tls_enabled()
+            && rocket.figment().profile() != Config::DEBUG_PROFILE
+            && !self.is_enabled::<Hsts>();
 
-            headers
-        })
+        force.then(|| Policy::header(&Hsts::default()))
     }
 }
 
@@ -198,22 +193,15 @@ impl Fairing for Shield {
     }
 
     async fn on_liftoff(&self, rocket: &Rocket<Orbit>) {
-        let force_hsts = rocket.config().tls_enabled()
-            && rocket.figment().profile() != Config::DEBUG_PROFILE
-            && !self.is_enabled::<Hsts>();
-
-        if force_hsts {
-            self.force_hsts.store(true, Ordering::Release);
-        }
-
-        if !self.headers().is_empty() {
+        let hsts = self.default_hsts(rocket);
+        if !self.headers().is_empty() || hsts.is_some() {
             info!("{}{}:", "🛡️ ".emoji(), "Shield".magenta());
 
-            for header in self.headers() {
+            for header in self.headers().iter().chain(hsts.as_ref()) {
                 info_!("{}: {}", header.name(), header.value().primary());
             }
 
-            if force_hsts {
+            if hsts.is_some() {
                 warn_!("Detected TLS-enabled liftoff without enabling HSTS.");
                 warn_!("Shield has enabled a default HSTS policy.");
                 info_!("To remove this warning, configure an HSTS policy.");
@@ -221,10 +209,12 @@ impl Fairing for Shield {
         }
     }
 
-    async fn on_response<'r>(&self, _: &'r Request<'_>, response: &mut Response<'r>) {
+    async fn on_response<'r>(&self, req: &'r Request<'_>, response: &mut Response<'r>) {
+        let hsts = self.default_hsts(req.rocket());
+
         // Set all of the headers in `self.policies` in `response` as long as
         // the header is not already in the response.
-        for header in self.headers() {
+        for header in self.headers().iter().chain(hsts.as_ref()) {
             if response.headers().contains(header.name()) {
                 warn!("Shield: response contains a '{}' header.", header.name());
                 warn_!("Refusing to overwrite existing header.");

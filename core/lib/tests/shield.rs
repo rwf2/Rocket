@@ -250,3 +250,103 @@ fn permission_test() {
             "accelerometer=(\"http://rocket.rs\" \"https://rocket.rs\"), usb=()");
     });
 }
+
+#[cfg(feature = "tls")]
+mod hsts {
+    use std::sync::Arc;
+
+    use rocket::{Build, Rocket};
+    use rocket::figment::Figment;
+    use rocket::http::Header;
+    use super::*;
+
+    const DEFAULT: &str = "max-age=31536000";
+
+    #[derive(Responder)]
+    struct Custom((), Header<'static>);
+
+    #[get("/custom")]
+    fn custom() -> Custom {
+        Custom((), Header::new("strict-transport-security", "max-age=23"))
+    }
+
+    fn rocket(profile: &'static str) -> Rocket<Build> {
+        let figment = Figment::from(Config::debug_default()).select(profile);
+        #[cfg(feature = "secrets")]
+        let figment = figment.merge(("secret_key", vec![1u8; 64]));
+        rocket::custom(figment).mount("/", routes![hello, custom])
+    }
+
+    fn secure(rocket: Rocket<Build>) -> Client {
+        let tls = rocket::config::TlsConfig::from_bytes(&[1], &[1]);
+        let figment = rocket.figment().clone().merge(("tls", tls));
+        Client::untracked(rocket.configure(figment)).unwrap()
+    }
+
+    fn hsts(client: &Client, uri: &'static str) -> Vec<String> {
+        let response = client.get(uri).dispatch();
+        response.headers().get("Strict-Transport-Security").map(|v| v.into()).collect()
+    }
+
+    #[test]
+    fn enabled_with_tls_outside_debug() {
+        // The default `Shield`, one without any policies, and a shared one.
+        for rocket in [
+            rocket("release"),
+            rocket("release").attach(Shield::new()),
+            rocket("release").attach(Shield::default().disable::<Hsts>()),
+            rocket("release").attach(Arc::new(Shield::default())),
+        ] {
+            let client = secure(rocket);
+            assert_eq!(hsts(&client, "/"), [DEFAULT]);
+            assert_eq!(hsts(&client, "/unknown"), [DEFAULT]);
+
+            // A header that's already in the response isn't overwritten.
+            assert_eq!(hsts(&client, "/custom"), ["max-age=23"]);
+        }
+
+        // It's not enabled without TLS or in the debug profile.
+        assert!(hsts(&Client::untracked(rocket("release")).unwrap(), "/").is_empty());
+        assert!(hsts(&secure(rocket("debug")), "/").is_empty());
+        assert!(hsts(&secure(rocket("debug").attach(Shield::new())), "/").is_empty());
+    }
+
+    #[test]
+    fn explicit_policy_is_used() {
+        let zero = || Shield::default().enable(Hsts::Enable(Duration::ZERO));
+        let shared: Arc<dyn rocket::fairing::Fairing> = Arc::new(zero());
+        for rocket in [
+            rocket("release").attach(zero()),
+            rocket("release").attach(Arc::new(zero())),
+            rocket("release").attach(shared),
+            rocket("release").attach(Arc::new(Shield::default())).attach(zero()),
+        ] {
+            assert_eq!(hsts(&secure(rocket), "/"), ["max-age=0"]);
+        }
+
+        // An explicit policy is used with or without TLS.
+        let client = Client::untracked(rocket("debug").attach(zero())).unwrap();
+        assert_eq!(hsts(&client, "/"), ["max-age=0"]);
+    }
+
+    #[test]
+    fn one_shield_on_many_rockets() {
+        // Whether HSTS is enabled depends on the `Rocket` that's serving.
+        let shield = Arc::new(Shield::default());
+        let tls = secure(rocket("release").attach(shield.clone()));
+        assert_eq!(hsts(&tls, "/"), [DEFAULT]);
+
+        let plain = Client::untracked(rocket("release").attach(shield.clone())).unwrap();
+        assert!(hsts(&plain, "/").is_empty());
+        assert!(hsts(&secure(rocket("debug").attach(shield.clone())), "/").is_empty());
+
+        assert_eq!(hsts(&tls, "/"), [DEFAULT]);
+
+        let other = Arc::new(Shield::new());
+        let plain = Client::untracked(rocket("release").attach(other.clone())).unwrap();
+        assert!(hsts(&plain, "/").is_empty());
+        let tls = secure(rocket("release").attach(other));
+        assert_eq!(hsts(&tls, "/"), [DEFAULT]);
+        assert!(hsts(&plain, "/").is_empty());
+    }
+}
