@@ -667,8 +667,6 @@ impl Rocket<Orbit> {
 
         #[cfg(feature = "http2")]
         builder.http2()
-            .max_concurrent_streams(None)
-            .max_header_list_size(16 << 20)
             .timer(TokioTimer::new())
             .keep_alive_timeout(Duration::from_secs(20))
             .keep_alive_interval(match keep_alive {
