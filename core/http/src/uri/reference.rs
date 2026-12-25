@@ -413,13 +413,13 @@ impl<'a> Reference<'a> {
     pub(crate) fn with_query_fragment_of(mut self, other: Reference<'a>) -> Self {
         if let Some(query) = other.query {
             if self.query().is_none() {
-                self.query = Some(Data::new(query.value.into_concrete(&self.source)));
+                self.query = Some(Data::new(query.value.into_concrete(&other.source)));
             }
         }
 
         if let Some(frag) = other.fragment {
             if self.fragment().is_none() {
-                self.fragment = Some(IndexedStr::from(frag.into_concrete(&self.source)));
+                self.fragment = Some(IndexedStr::from(frag.into_concrete(&other.source)));
             }
         }
 

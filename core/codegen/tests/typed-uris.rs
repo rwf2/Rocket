@@ -245,9 +245,11 @@ fn check_route_prefix_suffix() {
         uri!(_, simple3(id = 123), dyn_abs) => "/?id=123",
     }
 
-    let dyn_ref = uri!("?foo#bar");
+    // A parsed suffix's query and fragment are indexed into its own source.
+    let dyn_ref = rocket::http::uri::Reference::parse_owned("?foo#bar".into()).unwrap();
     assert_uri_eq! {
         uri!(_, index, dyn_ref.clone()) => "/?foo#bar",
+        uri!(dyn_origin.clone(), simple(100), dyn_ref.clone()) => "/a/b/c/100?foo#bar",
         uri!("http://rocket.rs/", index, dyn_ref.clone()) => "http://rocket.rs?foo#bar",
         uri!("http://rocket.rs", index, dyn_ref.clone()) => "http://rocket.rs?foo#bar",
         uri!("http://", index, dyn_ref.clone()) => "http://?foo#bar",
