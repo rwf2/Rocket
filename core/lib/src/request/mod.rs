@@ -41,8 +41,9 @@ crate::export! {
     ///
     /// # Note
     ///
-    /// The value `$v` must be of type `String` or `Vec<T>`, that is, a type
-    /// that implements the sealed trait [`Shareable`](crate::form::Shareable)bb).
+    /// The value `$v` must implement [`Shareable`](crate::form::Shareable).
+    /// Rocket implements this trait for `String` and `Vec<T>` where
+    /// `T: Send + Sync + 'static`.
     ///
     /// # Example
     ///

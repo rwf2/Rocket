@@ -1,83 +1,55 @@
 use std::ops::{Index, RangeFrom, RangeTo};
-use std::cell::UnsafeCell;
 
-use parking_lot::{RawMutex, lock_api::RawMutex as _};
+use parking_lot::Mutex;
 
-mod private {
-    /// Sealed trait for types that can be shared in a `SharedStack`.
-    ///
-    /// The type of values passed to
-    /// [`local_cache`](crate::request::local_cache) must implement this trait.
-    /// Since this trait is sealed, the types implementing this trait are known
-    /// and finite: `String` and `Vec<T> for all T: Sync + Send + 'static`.
-    // UNSAFE: Needs to have a stable address when deref'd.
-    pub unsafe trait Shareable: std::ops::Deref + Sync + Send + 'static {
-        /// The current length of the owned shareable.
-        fn len(&self) -> usize;
-    }
-
-    unsafe impl Shareable for String {
-        fn len(&self) -> usize { self.len() }
-    }
-
-    unsafe impl<T: Send + Sync + 'static> Shareable for Vec<T> {
-        fn len(&self) -> usize { self.len() }
-    }
+/// A type that can be shared in a [`SharedStack`].
+///
+/// # Safety
+///
+/// A reference to the dereference target must remain valid at the same address
+/// when the owner is moved, until the owner is mutated or dropped.
+pub unsafe trait Shareable: std::ops::Deref + Sync + Send + 'static {
+    /// The current length of the owned shareable.
+    fn len(&self) -> usize;
 }
 
-pub use private::Shareable;
+unsafe impl Shareable for String {
+    fn len(&self) -> usize { self.len() }
+}
 
-/// A stack of strings (chars of bytes) that can be shared between threads while
-/// remaining internally mutable and while allowing references into the stack to
-/// persist across mutations.
+unsafe impl<T: Send + Sync + 'static> Shareable for Vec<T> {
+    fn len(&self) -> usize { self.len() }
+}
+
+/// An append-only stack whose elements' dereference targets can be borrowed
+/// across concurrent pushes.
 pub struct SharedStack<T: Shareable> {
-    stack: UnsafeCell<Vec<T>>,
-    mutex: RawMutex,
+    stack: Mutex<Vec<T>>,
 }
 
 impl<T: Shareable> SharedStack<T>
-    where T::Target: Index<RangeFrom<usize>, Output = T::Target> +
-                     Index<RangeTo<usize>, Output = T::Target>
+    where T::Target: Index<RangeFrom<usize>, Output = T::Target>
+                     + Index<RangeTo<usize>, Output = T::Target>
 {
     /// Creates a new stack.
     pub fn new() -> Self {
         SharedStack {
-            stack: UnsafeCell::new(vec![]),
-            mutex: RawMutex::INIT,
+            stack: Mutex::new(Vec::new()),
         }
     }
 
-    /// Pushes the string `S` onto the stack. Returns a reference of the string
-    /// in the stack.
+    /// Pushes a value and returns a reference to its dereference target.
     pub(crate) fn push<S: Into<T>>(&self, string: S) -> &T::Target {
-        // SAFETY:
-        //   * Aliasing: We retrieve a mutable reference to the last slot (via
-        //     `push()`) and then return said reference as immutable; these
-        //     occur in serial, so they don't alias. This method accesses a
-        //     unique slot each call: the last slot, subsequently replaced by
-        //     `push()` each next call. No other method accesses the internal
-        //     buffer directly. Thus, the outstanding reference to the last slot
-        //     is never accessed again mutably, preserving aliasing guarantees.
-        //   * Liveness: The returned reference is to a `String`; we must ensure
-        //     that the `String` is never dropped while `self` lives. This is
-        //     guaranteed by returning a reference with the same lifetime as
-        //     `self`, so `self` can't be dropped while the string is live, and
-        //     by never removing elements from the internal `Vec` thus not
-        //     dropping `String` itself: `push()` is the only mutating operation
-        //     called on `Vec`, which preserves all previous elements; the
-        //     stability of `String` itself means that the returned address
-        //     remains valid even after internal realloc of `Vec`.
-        //   * Thread-Safety: Parallel calls to `push_one` without exclusion
-        //     would result in a race to `vec.push()`; `RawMutex` ensures that
-        //     this doesn't occur.
-        unsafe {
-            self.mutex.lock();
-            let vec: &mut Vec<T> = &mut *self.stack.get();
-            vec.push(string.into());
-            let last = vec.last().expect("push() => non-empty");
-            self.mutex.unlock();
-            last
-        }
+        let string = string.into();
+        let mut stack = self.stack.lock();
+        stack.push(string);
+        let target: *const T::Target = T::deref(stack.last().expect("push() => non-empty"));
+
+        // SAFETY: We dereference the owner under the lock, before another
+        // push can move it. `Shareable` guarantees the target stays put even
+        // when the vector reallocates. No pushed owner is modified or removed,
+        // and the returned reference borrows the stack for its lifetime.
+        unsafe { &*target }
     }
 
     /// Just like `push` but `string` must already be the owned `T`.
@@ -101,7 +73,7 @@ impl<T: Shareable> SharedStack<T>
 
     /// Pushes the strings `a` and `b` onto the stack without allocating for
     /// both strings. Returns references to the two strings on the stack.
-    pub(crate) fn push_two<'a, V>(&'a self, a: V, b: V) -> (&'a T::Target, &'a T::Target)
+    pub(crate) fn push_two<V>(&self, a: V, b: V) -> (&T::Target, &T::Target)
         where T: From<V> + Extend<V>,
     {
         let mut value = T::from(a);
@@ -111,4 +83,42 @@ impl<T: Shareable> SharedStack<T>
     }
 }
 
-unsafe impl<T: Shareable> Sync for SharedStack<T> {}
+#[cfg(test)]
+mod tests {
+    use super::SharedStack;
+
+    // Run under Miri to detect data races on the stack's internal buffer.
+    #[test]
+    fn concurrent_push() {
+        let stack: SharedStack<String> = SharedStack::new();
+        std::thread::scope(|s| {
+            for t in 0..3 {
+                let stack = &stack;
+                s.spawn(move || for i in 0..12 {
+                    let string = format!("t{t}-{i}");
+                    assert_eq!(stack.push_owned(string.clone()), string);
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn references_outlive_pushes() {
+        let stack: SharedStack<String> = SharedStack::new();
+        let first = stack.push("first");
+        let (a, b) = stack.push_split("ab", 1);
+        let (c, d) = stack.push_two("c", "");
+        let pushed: Vec<_> = (0..256).map(|i| stack.push(i.to_string())).collect();
+
+        assert_eq!((first, a, b, c, d), ("first", "a", "b", "c", ""));
+        for (i, string) in pushed.iter().enumerate() {
+            assert_eq!(*string, i.to_string());
+        }
+
+        let stack: SharedStack<Vec<()>> = SharedStack::new();
+        let first = stack.push(vec![(); 3]);
+        let pushed: Vec<_> = (0..256).map(|i| stack.push(vec![(); i])).collect();
+        assert_eq!(first.len(), 3);
+        assert!(pushed.iter().enumerate().all(|(i, units)| units.len() == i));
+    }
+}
