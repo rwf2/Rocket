@@ -73,6 +73,12 @@ const FLASH_COOKIE_DELIM: char = ':';
 /// one and otherwise emits a standard welcome message. Note that if the user
 /// were to refresh the index page after viewing a flash message, the user would
 /// receive the standard welcome message.
+///
+/// # Security
+///
+/// `Flash` stores the kind and message in a regular cookie. Clients and scripts
+/// on your site can read and modify both. Keep secrets out of flash messages
+/// and treat their contents as user input.
 #[derive(Debug)]
 pub struct Flash<R> {
     kind: String,
@@ -85,9 +91,9 @@ pub struct Flash<R> {
 ///
 /// # Flash Cookie
 ///
-/// A `FlashMessage` holds the parsed contents of the flash cookie. As long as
-/// there is a flash cookie present (set by the `Flash` `Responder`), a
-/// `FlashMessage` request guard will succeed.
+/// A `FlashMessage` holds the parsed contents of the flash cookie. If the
+/// cookie is missing or malformed, the guard fails with a `400 Bad Request`.
+/// Use `Option<FlashMessage>` to receive `None` instead.
 ///
 /// The flash cookie is cleared if either the [`kind()`] or [`message()`] method is
 /// called. If neither method is called, the flash cookie is not cleared.
@@ -234,32 +240,23 @@ impl<'r> FlashMessage<'r> {
     }
 }
 
-/// Retrieves a flash message from a flash cookie. If there is no flash cookie,
-/// or if the flash cookie is malformed, an empty `Err` is returned.
-///
-/// The suggested use is through an `Option` and the `FlashMessage` type alias
-/// in `request`: `Option<FlashMessage>`.
+/// Retrieves a flash message from a flash cookie. If the cookie is missing
+/// or malformed, returns `Outcome::Error((Status::BadRequest, ()))`.
 #[crate::async_trait]
 impl<'r> FromRequest<'r> for FlashMessage<'r> {
     type Error = ();
 
     async fn from_request(req: &'r Request<'_>) -> request::Outcome<Self, Self::Error> {
         trace_!("Flash: attempting to retrieve message.");
-        req.cookies().get(FLASH_COOKIE_NAME).ok_or(()).and_then(|cookie| {
+        req.cookies().get(FLASH_COOKIE_NAME).and_then(|cookie| {
             trace_!("Flash: retrieving message: {:?}", cookie);
 
-            // Parse the flash message.
-            let content = cookie.value();
-            let (len_str, kv) = match content.find(FLASH_COOKIE_DELIM) {
-                Some(i) => (&content[..i], &content[(i + 1)..]),
-                None => return Err(()),
-            };
-
-            match len_str.parse::<usize>() {
-                Ok(i) if i <= kv.len() => Ok(Flash::named(&kv[..i], &kv[i..], req)),
-                _ => Err(())
-            }
-        }).or_error(Status::BadRequest)
+            // In `$len:$kind$message`, the client-supplied byte length can
+            // fall past the end of the string or inside a UTF-8 character.
+            let (len, kind_message) = cookie.value().split_once(FLASH_COOKIE_DELIM)?;
+            let (kind, message) = kind_message.split_at_checked(len.parse().ok()?)?;
+            Some(Flash::named(kind, message, req))
+        }).or_error((Status::BadRequest, ()))
     }
 }
 
