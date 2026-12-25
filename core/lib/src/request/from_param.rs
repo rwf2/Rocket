@@ -282,12 +282,12 @@ impl<'a, T: FromParam<'a>> FromParam<'a> for Option<T> {
 ///
 /// **`PathBuf`**
 ///
-/// The `PathBuf` implementation constructs a path from the segments iterator.
-/// Each segment is percent-decoded. If a segment equals ".." before or after
-/// decoding, the previous segment (if any) is omitted. For security purposes,
-/// any other segments that begin with "*" or "." are ignored.  If a
-/// percent-decoded segment results in invalid UTF8, an `Err` is returned with
-/// the `Utf8Error`.
+/// The `PathBuf` implementation constructs a relative path from the
+/// percent-decoded segments. Each `..` removes the preceding component, if
+/// any. For instance, both `a/b` and `a/c/../b` yield the path `a/b`.
+///
+/// The implementation calls [`Segments::to_path_buf()`] with `allow_dotfiles`
+/// set to `false`. If the conversion fails, the request is forwarded.
 pub trait FromSegments<'r>: Sized {
     /// The associated error to be returned when parsing fails.
     type Error: std::fmt::Debug;
@@ -306,22 +306,28 @@ impl<'r> FromSegments<'r> for Segments<'r, Path> {
     }
 }
 
-/// Creates a `PathBuf` from a `Segments` iterator. The returned `PathBuf` is
-/// percent-decoded. If a segment is equal to "..", the previous segment (if
-/// any) is skipped.
+/// Creates a relative `PathBuf` from a [`Segments`] iterator.
 ///
-/// For security purposes, if a segment meets any of the following conditions,
-/// an `Err` is returned indicating the condition met:
+/// Each segment is percent-decoded, replacing invalid UTF-8 sequences with
+/// the Unicode replacement character (`U+FFFD`). If a segment is `..`, the
+/// preceding path component, if any, is removed.
 ///
-///   * Decoded segment starts with any of: `.` (except `..`), `*`
-///   * Decoded segment ends with any of: `:`, `>`, `<`
-///   * Decoded segment contains any of: `/`
-///   * On Windows, decoded segment contains any of: `\`
-///   * Percent-encoding results in invalid UTF8.
+/// # Errors
 ///
-/// As a result of these conditions, a `PathBuf` derived via `FromSegments` is
-/// safe to interpolate within, or use as a suffix of, a path without additional
-/// checks.
+/// Returns an `Err` if a decoded segment meets any of the following conditions.
+///
+///   * It starts with `.` (except for `..`) or `*`.
+///   * It ends with `:`, `>`, or `<`.
+///   * It contains `/`.
+///   * On Windows, it contains `\` or `:`.
+///
+/// # Security
+///
+/// Requests that match different routes can yield the same `PathBuf`. Check
+/// access to a file on the route that serves it. See [`FileServer`] for an
+/// example.
+///
+/// [`FileServer`]: crate::fs::FileServer#security
 impl FromSegments<'_> for PathBuf {
     type Error = PathError;
 

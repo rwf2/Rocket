@@ -135,10 +135,14 @@ fn get_page(path: PathBuf) { /* ... */ }
 ```
 
 The path after `/page/` will be available in the `path` parameter, which may be
-empty for paths that are simply `/page`, `/page/`, `/page//`, and so on. The
-`FromSegments` implementation for `PathBuf` ensures that `path` cannot lead to
-[path traversal attacks]. With this, a safe and secure static file server can be
-implemented in just 4 lines:
+empty for paths that are simply `/page`, `/page/`, `/page//`, and so on.
+
+To help prevent [path traversal attacks], the [`FromSegments`] implementation
+for `PathBuf` constructs a relative path. For every `..` it encounters, it
+discards the previous segment, if any. Thus, a request for any of `/page/b`,
+`/page/a/../b`, or `/page/../b` results in a `path` of `b`.
+
+With this, we can implement a static file server in just four lines!
 
 ```rust
 # #[macro_use] extern crate rocket;
@@ -152,6 +156,21 @@ async fn files(file: PathBuf) -> Option<NamedFile> {
     NamedFile::open(Path::new("static/").join(file)).await.ok()
 }
 ```
+
+! warning: Ensure that _all_ of the files in `static/` are public!
+
+  Say only administrators should be able to access the files in
+  `static/admin/`. Would it suffice to add a route for `/admin/<file..>`
+  with an [`AdminUser` request guard](#forwarding-guards)?
+
+  Consider what happens when a request for `/public/../admin/secret.html`
+  arrives. The request doesn't match the new route, so the `AdminUser` guard is
+  never invoked. It _does_, however, match `files`, which happily serves
+  `static/admin/secret.html`!
+
+  Instead, keep private files outside of `static/` and serve them from a
+  separate, guarded route. Remember that symbolic links in `static/` can
+  refer to files outside of it.
 
 [path traversal attacks]: https://owasp.org/www-community/attacks/Path_Traversal
 

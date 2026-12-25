@@ -162,27 +162,29 @@ impl<'a> Segments<'a, Path> {
         self.zip(other).all(|(a, b)| a == b)
     }
 
-    /// Creates a `PathBuf` from `self`. The returned `PathBuf` is
-    /// percent-decoded. If a segment is equal to `..`, the previous segment (if
-    /// any) is skipped.
+    /// Creates a relative `PathBuf` from the remaining segments.
     ///
-    /// For security purposes, if a segment meets any of the following
-    /// conditions, an `Err` is returned indicating the condition met:
+    /// Each segment is percent-decoded, replacing invalid UTF-8 sequences
+    /// with the Unicode replacement character (`U+FFFD`). If a segment is
+    /// `..`, the preceding path component, if any, is removed.
     ///
-    ///   * Decoded segment starts with any of: `*`
-    ///   * Decoded segment ends with any of: `:`, `>`, `<`
-    ///   * Decoded segment contains any of: `/`
-    ///   * On Windows, decoded segment contains any of: `\`, `:`
-    ///   * Percent-encoding results in invalid UTF-8.
+    /// # Errors
     ///
-    /// Additionally, if `allow_dotfiles` is `false`, an `Err` is returned if
-    /// the following condition is met:
+    /// Returns an `Err` if a decoded segment meets any of the following
+    /// conditions.
     ///
-    ///   * Decoded segment starts with any of: `.` (except `..`)
+    ///   * It starts with `*`.
+    ///   * It ends with `:`, `>`, or `<`.
+    ///   * It contains `/`.
+    ///   * On Windows, it contains `\` or `:`.
     ///
-    /// As a result of these conditions, a `PathBuf` derived via `FromSegments`
-    /// is safe to interpolate within, or use as a suffix of, a path without
-    /// additional checks.
+    /// If `allow_dotfiles` is `false`, a segment beginning with `.` is also
+    /// rejected. The only exception is `..`.
+    ///
+    /// # Security
+    ///
+    /// Different paths can name the same file. Joining the returned path to
+    /// a directory does not prevent a symbolic link from leading outside it.
     ///
     /// # Example
     ///

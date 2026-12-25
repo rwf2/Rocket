@@ -19,6 +19,22 @@ use crate::fs::NamedFile;
 /// routes is `10`. To customize route ranking, use the [`FileServer::rank()`]
 /// method.
 ///
+/// # Security
+///
+/// A request guard on another route cannot protect a file served by
+/// `FileServer`. For instance, a `FileServer` mounted at `/` can serve the
+/// same file for both of the following requests.
+///
+///   * `GET /admin/secret.html`
+///   * `GET /public/../admin/secret.html`
+///
+/// Only the first request matches `/admin/<file..>`, so a request guard on
+/// that route never sees the second request.
+///
+/// Keep private files outside the directory served by `FileServer` and serve
+/// them from a guarded route. `FileServer` follows symbolic links, including
+/// those that point outside the directory.
+///
 /// # Options
 ///
 /// The handler's functionality can be customized by passing an [`Options`] to
