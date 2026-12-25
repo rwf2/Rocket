@@ -301,7 +301,7 @@ impl<'r> Body<'r> {
             let end = body.seek(io::SeekFrom::End(0)).await.ok()?;
             body.seek(io::SeekFrom::Start(pos)).await.ok()?;
 
-            let size = end as usize - pos as usize;
+            let size = usize::try_from(end.saturating_sub(pos)).ok()?;
             self.size = Some(size);
             return Some(size);
         }

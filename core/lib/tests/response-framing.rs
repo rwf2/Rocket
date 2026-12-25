@@ -86,6 +86,19 @@ fn response(status: u16, kind: &str, length: Option<usize>, chunked: bool) -> Ra
 }
 
 #[rocket::async_test]
+async fn seekable_body_size() {
+    for (pos, remaining) in [(0, "hello"), (2, "llo"), (5, ""), (9, "")] {
+        let mut cursor = Cursor::new("hello");
+        cursor.set_position(pos);
+        let mut response = Response::build().sized_body(None, cursor).finalize();
+        let body = response.body_mut();
+        assert_eq!(body.size().await, Some(remaining.len()));
+        assert_eq!(body.preset_size(), Some(remaining.len()));
+        assert_eq!(body.to_string().await.unwrap(), remaining);
+    }
+}
+
+#[rocket::async_test]
 async fn local_representation_length() {
     let client = rocket::local::asynchronous::Client::debug_with(routes![response]).await.unwrap();
     for (path, length) in [("/304/none?length=123", Some("123")), ("/304/stream", None)] {
