@@ -25,8 +25,8 @@ use crate::parse::{Extent, IndexedStr};
 ///
 /// # Conversion
 ///
-/// All other URI types ([`Origin`], [`Absolute`], and so on) are valid URI
-/// references. As such, conversion between the types is lossless:
+/// Any other URI type, including [`Origin`] and [`Absolute`], can be converted
+/// into a `Reference` via [`Into`].
 ///
 /// ```rust
 /// # #[macro_use] extern crate rocket;
@@ -40,6 +40,23 @@ use crate::parse::{Extent, IndexedStr};
 /// let origin = uri!("/foo/bar");
 /// let reference: Reference = origin.into();
 /// assert_eq!(reference.path(), "/foo/bar");
+/// ```
+///
+/// An [`Origin`] path may begin with `//`, which would introduce an
+/// authority in a `Reference`. The conversion prefixes such paths with `/.`
+/// so they still resolve to the same path. To remove redundant slashes,
+/// normalize the origin before converting it.
+///
+/// ```rust
+/// use rocket::http::uri::{Origin, Reference};
+///
+/// let origin = Origin::parse("//rocket.rs/guide").unwrap();
+/// let reference = Reference::from(origin.clone());
+/// assert!(reference.authority().is_none());
+/// assert_eq!(reference.path(), "/.//rocket.rs/guide");
+///
+/// let reference = Reference::from(origin.into_normalized());
+/// assert_eq!(reference.path(), "/rocket.rs/guide");
 /// ```
 ///
 /// Note that `uri!()` macro _always_ prefers the more specific URI variant to
@@ -446,14 +463,21 @@ impl<'a> From<Absolute<'a>> for Reference<'a> {
 
 impl<'a> From<Origin<'a>> for Reference<'a> {
     fn from(origin: Origin<'a>) -> Self {
-        Reference {
+        let mut reference = Reference {
             source: origin.source,
             scheme: None,
             authority: None,
             path: origin.path,
             query: origin.query,
             fragment: None,
+        };
+
+        // Keep an initial `//` from being read as an authority.
+        if reference.path().starts_with("//") {
+            reference.set_path(format!("/.{}", reference.path()));
         }
+
+        reference
     }
 }
 
@@ -507,5 +531,44 @@ impl std::fmt::Display for Reference<'_> {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::uri::{Origin, Reference};
+
+    #[test]
+    fn test_from_origin() {
+        for (origin, path) in [
+            ("/", "/"),
+            ("/a/b", "/a/b"),
+            ("/a//b", "/a//b"),
+            ("/a?//b", "/a"),
+            ("/.//rocket.rs", "/.//rocket.rs"),
+            ("//", "/.//"),
+            ("//rocket.rs", "/.//rocket.rs"),
+            ("///rocket.rs", "/.///rocket.rs"),
+            ("//rocket.rs/x?a=b&c", "/.//rocket.rs/x"),
+            ("//a@rocket.rs:80/x", "/.//a@rocket.rs:80/x"),
+        ] {
+            let origin = Origin::parse(origin).unwrap();
+            let reference = Reference::from(origin.clone());
+            assert!(reference.scheme().is_none());
+            assert!(reference.authority().is_none());
+            assert_eq!(reference.path(), path);
+            assert_eq!(reference.query(), origin.query());
+            assert!(reference.fragment().is_none());
+
+            // The reference parses as itself.
+            let string = reference.to_string();
+            assert_eq!(Reference::parse(&string).unwrap(), reference, "{string}");
+
+            // Normalizing the origin first yields a normalized reference.
+            let normalized = origin.clone().into_normalized();
+            let reference = Reference::from(normalized.clone());
+            assert!(reference.is_normalized());
+            assert_eq!(reference.path(), normalized.path());
+        }
     }
 }

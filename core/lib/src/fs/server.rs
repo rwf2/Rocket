@@ -1,7 +1,8 @@
 use std::path::{PathBuf, Path};
 
 use crate::{Request, Data};
-use crate::http::{Method, Status, uri::Segments, ext::IntoOwned};
+use crate::http::{Method, Status};
+use crate::http::uri::{Origin, Segments};
 use crate::route::{Route, Handler, Outcome};
 use crate::response::{Redirect, Responder};
 use crate::outcome::IntoOutcome;
@@ -221,12 +222,14 @@ impl Handler for FileServer {
         match path {
             Some(p) if p.is_dir() => {
                 // Normalize '/a/b/foo' to '/a/b/foo/'.
-                if options.contains(Options::NormalizeDirs) && !req.uri().path().ends_with('/') {
-                    let normal = req.uri().map_path(|p| format!("{}/", p))
-                        .expect("adding a trailing slash to a known good path => valid path")
-                        .into_owned();
-
-                    return Redirect::permanent(normal)
+                let path = req.uri().path();
+                let normalize = options.contains(Options::NormalizeDirs);
+                if normalize && path.starts_with('/') && !path.ends_with('/') {
+                    // A request path can contain characters that `Origin::map_path()`
+                    // rejects. `Redirect` encodes them when it writes `Location`.
+                    let query = req.uri().query().map(|q| q.as_str().to_owned());
+                    let uri = Origin::new(format!("{path}/"), query);
+                    return Redirect::permanent(uri)
                         .respond_to(req)
                         .or_forward((data, Status::InternalServerError));
                 }

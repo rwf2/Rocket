@@ -73,6 +73,7 @@ const QUERY_CHARS: [u8; 256] = char_table(&[
     &[b'{', b'}', b'[',  b']', b'\\',  b'^',  b'`', b'|'],
 ]);
 
+/// Whether a byte is valid in the path.
 #[inline(always)]
 pub const fn is_pchar(&c: &u8) -> bool { PATH_CHARS[c as usize] != 0 }
 
@@ -85,6 +86,7 @@ pub const fn is_scheme_char(&c: &u8) -> bool { SCHEME_CHAR[c as usize] != 0 }
 #[inline(always)]
 pub const fn is_user_info_char(&c: &u8) -> bool { USER_INFO_CHARS[c as usize] != 0 }
 
+/// Whether a byte is valid in the query or fragment.
 #[inline(always)]
 pub const fn is_qchar(&c: &u8) -> bool { QUERY_CHARS[c as usize] != 0 }
 

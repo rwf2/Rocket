@@ -43,6 +43,38 @@ use crate::http::Status;
 /// }
 /// ```
 ///
+/// # Request URIs
+///
+/// When redirecting to a URI derived from a request's [`Origin`], take care
+/// to preserve the `Origin`. In particular, a path beginning with `//` has
+/// an entirely different meaning when passed as a string!
+///
+/// ```rust
+/// use rocket::http::uri::Origin;
+/// use rocket::response::Redirect;
+///
+/// let uri = Origin::parse("//rocket.rs/guide").unwrap();
+/// let local = Redirect::to(uri.clone());        // `//rocket.rs/guide` on this host
+/// let external = Redirect::to(uri.to_string()); // `/guide` on rocket.rs
+/// ```
+///
+/// Use [`IntoOwned`] to obtain an `Origin<'static>` from a request's URI.
+/// For instance, the following function redirects to the request's path
+/// without its query string, if any.
+///
+/// ```rust
+/// use rocket::Request;
+/// use rocket::http::ext::IntoOwned;
+/// use rocket::response::Redirect;
+///
+/// fn without_query(req: &Request<'_>) -> Redirect {
+///     let mut uri = req.uri().clone();
+///     uri.clear_query();
+///     Redirect::to(uri.into_owned())
+/// }
+/// ```
+///
+/// [`IntoOwned`]: crate::http::ext::IntoOwned
 /// [`Origin`]: crate::http::uri::Origin
 /// [`uri!`]: ../macro.uri.html
 #[derive(Debug)]
@@ -146,6 +178,70 @@ impl Redirect {
    }
 }
 
+/// Write the path, query, and fragment of a local redirect as separate URI
+/// components. A request can contain characters that would otherwise change
+/// how a browser interprets the location, such as a backslash after the
+/// leading slash. Preserve valid percent escapes in each component.
+fn location(uri: &Reference<'_>) -> String {
+    use std::fmt::Write;
+    use crate::http::private::{is_pchar, is_qchar};
+
+    fn push(location: &mut String, part: &str, is_valid: impl Fn(&u8) -> bool) {
+        let bytes = part.as_bytes();
+        let mut start = 0;
+        for (i, byte) in bytes.iter().enumerate() {
+            let valid = match byte {
+                b'%' => matches!(bytes.get(i + 1..i + 3), Some([a, b])
+                    if a.is_ascii_hexdigit() && b.is_ascii_hexdigit()),
+                _ => is_valid(byte),
+            };
+
+            if !valid {
+                // Only ASCII bytes are valid, so each nonempty run starts
+                // and ends on a character boundary.
+                if start < i {
+                    location.push_str(&part[start..i]);
+                }
+
+                let _ = write!(location, "%{byte:02X}");
+                start = i + 1;
+            }
+        }
+
+        location.push_str(&part[start..]);
+    }
+
+    if uri.scheme().is_some() || uri.authority().is_some() {
+        return uri.to_string();
+    }
+
+    let path = uri.path().as_str();
+    let query = uri.query();
+    let fragment = uri.fragment();
+    let len = path.len()
+        + query.as_ref().map_or(0, |q| q.len() + 1)
+        + fragment.map_or(0, |f| f.len() + 1);
+
+    let mut location = String::with_capacity(len);
+    if path.starts_with("//") {
+        // An initial `//` would introduce an authority.
+        location.push_str("/.");
+    }
+
+    push(&mut location, path, is_pchar);
+    if let Some(query) = query {
+        location.push('?');
+        push(&mut location, query.as_str(), is_qchar);
+    }
+
+    if let Some(fragment) = fragment {
+        location.push('#');
+        push(&mut location, fragment.as_str(), is_qchar);
+    }
+
+    location
+}
+
 /// Constructs a response with the appropriate status code and the given URL in
 /// the `Location` header field. The body of the response is empty. If the URI
 /// value used to create the `Responder` is an invalid URI, an error of
@@ -155,7 +251,7 @@ impl<'r> Responder<'r, 'static> for Redirect {
         if let Some(uri) = self.1 {
             Response::build()
                 .status(self.0)
-                .raw_header("Location", uri.to_string())
+                .raw_header("Location", location(&uri))
                 .ok()
         } else {
             error!("Invalid URI used for redirect.");

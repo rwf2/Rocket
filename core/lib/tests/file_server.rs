@@ -186,3 +186,59 @@ fn test_redirection() {
     assert_eq!(response.status(), Status::PermanentRedirect);
     assert_eq!(response.headers().get("Location").next(), Some("/redir_index/"));
 }
+
+#[test]
+fn test_redirection_of_abnormal_paths() {
+    use rocket::http::uri::Origin;
+
+    let root = tempfile::tempdir().unwrap();
+    for dir in ["docs", "caf\u{e9}", "a b", "x{y}"] {
+        std::fs::create_dir(root.path().join(dir)).unwrap();
+    }
+
+    let rocket = rocket::build()
+        .mount("/", FileServer::new(root.path(), Options::NormalizeDirs).rank(20))
+        .mount("/files", FileServer::new(root.path(), Options::NormalizeDirs));
+
+    let client = Client::debug(rocket).expect("valid rocket");
+    let get = |path: &'static str, query: Option<&'static str>| {
+        let mut request = client.get("/");
+        request.set_uri(Origin::new(path, query));
+        let response = request.dispatch();
+        (response.status(), response.headers().get_one("Location").map(|v| v.to_string()))
+    };
+
+    let redirect = |location: &str| (Status::PermanentRedirect, Some(location.to_string()));
+
+    // The path and query are otherwise as they were in the request.
+    assert_eq!(get("/docs", None), redirect("/docs/"));
+    assert_eq!(get("/docs", Some("a=b&&c")), redirect("/docs/?a=b&&c"));
+    assert_eq!(get("/docs", Some("")), redirect("/docs/?"));
+    assert_eq!(get("/files/docs", Some("a=b")), redirect("/files/docs/?a=b"));
+    assert_eq!(get("/a%20b", None), redirect("/a%20b/"));
+    assert_eq!(get("/docs/../docs", None), redirect("/docs/../docs/"));
+
+    // Paths with characters that aren't valid in an `Origin`.
+    assert_eq!(get("/\"/..", None), redirect("/%22/../"));
+    assert_eq!(get("/x{y}", None), redirect("/x%7By%7D/"));
+    assert_eq!(get("/caf\u{e9}", None), redirect("/caf%C3%A9/"));
+    assert_eq!(get("/x{y}/..", Some("q={1}|2")), redirect("/x%7By%7D/../?q={1}|2"));
+
+    // Paths that, in a `Location`, would be read as a host.
+    assert_eq!(get("//rocket.rs/..", Some("a=b")), redirect("/.//rocket.rs/../?a=b"));
+    assert_eq!(get("//rocket.rs/%2e%2e", None), redirect("/.//rocket.rs/%2e%2e/"));
+    assert_eq!(get("///docs", None), redirect("/.///docs/"));
+    assert_eq!(get("//docs", None), redirect("/.//docs/"));
+    if cfg!(windows) {
+        // On Windows, `\` is a separator, so a segment with one names no file
+        // or directory. There's nothing to redirect to.
+        assert_eq!(get("/\\rocket.rs/..", None), (Status::NotFound, None));
+    } else {
+        assert_eq!(get("/\\rocket.rs/..", None), redirect("/%5Crocket.rs/../"));
+    }
+
+    // There's nothing to redirect to here.
+    assert_eq!(get("/docs/", None), (Status::NotFound, None));
+    assert_eq!(get("/nope", None), (Status::NotFound, None));
+    assert_eq!(get("*", None).1, None);
+}

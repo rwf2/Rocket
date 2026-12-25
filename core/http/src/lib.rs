@@ -37,6 +37,7 @@ pub mod uncased {
 #[doc(hidden)]
 pub mod private {
     pub use crate::parse::Indexed;
+    pub use crate::parse::uri::tables::{is_pchar, is_qchar};
     pub use smallvec::{SmallVec, Array};
     pub use crate::listener::{TcpListener, Incoming, Listener, Connection, Certificates};
     pub use crate::listener::CertificateData;
