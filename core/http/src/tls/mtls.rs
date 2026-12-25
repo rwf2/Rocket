@@ -38,8 +38,7 @@ use std::num::NonZeroUsize;
 
 use ref_cast::RefCast;
 use x509_parser::nom;
-use x509::{ParsedExtension, X509Name, X509Certificate, TbsCertificate, X509Error, FromDer};
-use oid::OID_X509_EXT_SUBJECT_ALT_NAME as SUBJECT_ALT_NAME;
+use x509::{X509Name, X509Certificate, TbsCertificate, X509Error, FromDer};
 
 use crate::listener::CertificateData;
 
@@ -62,6 +61,9 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 ///   * The client's certificate chain was signed by the CA identified by the
 ///     configured `ca_certs` and with respect to SNI, if any. See [module level
 ///     docs](crate::mtls) for configuration details.
+///   * If the subject is empty, the certificate has exactly one Subject
+///     Alternative Name extension. The extension is critical, contains at
+///     least one name, and all of its names parse successfully.
 ///
 /// If the client does not present certificates, the guard _forwards_ with a
 /// status of 401 Unauthorized.
@@ -201,16 +203,19 @@ impl<'a> Certificate<'a> {
             return Err(Error::Trailing(left.len()));
         }
 
-        // Ensure we have a subject or a subjectAlt.
-        if x509.subject().as_raw().is_empty() {
-            if let Some(ext) = x509.extensions().iter().find(|e| e.oid == SUBJECT_ALT_NAME) {
-                if !matches!(ext.parsed_extension(), ParsedExtension::SubjectAlternativeName(..)) {
-                    return Err(Error::NoSubject);
-                } else if !ext.critical {
-                    return Err(Error::NonCriticalSubjectAlt);
-                }
-            } else {
-                return Err(Error::NoSubject);
+        // With an empty subject, the subjectAlt must identify the client
+        // (RFC 5280 §4.1.2.6).
+        if Name::ref_cast(x509.subject()).is_empty() {
+            let subject_alt = x509.subject_alternative_name()
+                .map_err(Error::Parse)?
+                .ok_or(Error::NoSubject)?;
+
+            if !subject_alt.critical {
+                return Err(Error::NonCriticalSubjectAlt);
+            }
+
+            if subject_alt.value.general_names.is_empty() {
+                return Err(Error::Parse(X509Error::InvalidExtensions));
             }
         }
 
@@ -494,10 +499,10 @@ impl<'a> Name<'a> {
         self.iter_by_oid(&oid::OID_PKCS9_EMAIL_ADDRESS).filter_map(|n| n.as_str().ok())
     }
 
-    /// Returns `true` if `self` has no data.
+    /// Returns `true` if `self` has no relative distinguished names.
     ///
-    /// When this is the case for a `subject()`, the subject data can be found
-    /// in the `subjectAlt` [`extension()`](Certificate::extensions()).
+    /// If the subject of a validated [`Certificate`] is empty, the certificate
+    /// identifies the client in a critical Subject Alternative Name extension.
     ///
     /// # Example
     ///
@@ -511,7 +516,7 @@ impl<'a> Name<'a> {
     /// }
     /// ```
     pub fn is_empty(&self) -> bool {
-        self.0.as_raw().is_empty()
+        self.0.iter_rdn().next().is_none()
     }
 }
 
@@ -559,4 +564,154 @@ impl std::error::Error for Error {
     //         _ => None
     //     }
     // }
+}
+
+#[cfg(test)]
+mod tests {
+    use rustls_pki_types::{CertificateDer, pem::PemObject};
+    use super::*;
+
+    // The certificates below are self-signed, have an empty subject, and were
+    // generated with `openssl req -x509 -subj "/" -addext "subjectAltName=..."`.
+
+    // Empty subject and no subjectAlt.
+    const NO_SUBJECT_ALT: &str = "\
+        -----BEGIN CERTIFICATE-----\n\
+        MIHkMIGXoAMCAQICAQEwBQYDK2VwMAAwHhcNMjYxMTIyMDQyMjAyWhcNMzYxMTE5\n\
+        MDQyMjAyWjAAMCowBQYDK2VwAyEArxUStgrK4ngrYsqe4RCYZCjCPIuFtddfOtGA\n\
+        YvF206CjNjA0MBMGA1UdJQQMMAoGCCsGAQUFBwMCMB0GA1UdDgQWBBSWeSwf0+y4\n\
+        oGQNw8BzdewRHd+VkjAFBgMrZXADQQCrfj2NwwBhx3Kdili1x/mq4ZktikJH4nLq\n\
+        NKb44adwhuY+yNvTiBPiXpDGy5KizQKxSeHSWjsy027atodSvEMC\n\
+        -----END CERTIFICATE-----";
+
+    // Empty subject and a critical subjectAlt that doesn't parse.
+    const BAD_SUBJECT_ALT: &str = "\
+        -----BEGIN CERTIFICATE-----\n\
+        MIHyMIGloAMCAQICAQEwBQYDK2VwMAAwHhcNMjYxMTIyMDQyMjAyWhcNMzYxMTE5\n\
+        MDQyMjAyWjAAMCowBQYDK2VwAyEArxUStgrK4ngrYsqe4RCYZCjCPIuFtddfOtGA\n\
+        YvF206CjRDBCMAwGA1UdEQEB/wQCBQAwEwYDVR0lBAwwCgYIKwYBBQUHAwIwHQYD\n\
+        VR0OBBYEFJZ5LB/T7LigZA3DwHN17BEd35WSMAUGAytlcANBAHlrXinVdwXQeOIW\n\
+        VDYWxZweYP4Rv2oncIqOAhTRaTwd8d1XgW+6Fg6GgRihcQjPIauvVNbFh/1Lfom5\n\
+        s7EpTgs=\n\
+        -----END CERTIFICATE-----";
+
+    // Empty subject and a non-critical subjectAlt.
+    const NON_CRITICAL_SUBJECT_ALT: &str = "\
+        -----BEGIN CERTIFICATE-----\n\
+        MIIBDjCBwaADAgECAgEBMAUGAytlcDAAMB4XDTI2MTEyMjA0MjIwMloXDTM2MTEx\n\
+        OTA0MjIwMlowADAqMAUGAytlcAMhAK8VErYKyuJ4K2LKnuEQmGQowjyLhbXXXzrR\n\
+        gGLxdtOgo2AwXjAoBgNVHREEITAfhh1zcGlmZmU6Ly9leGFtcGxlLm9yZy93b3Jr\n\
+        bG9hZDATBgNVHSUEDDAKBggrBgEFBQcDAjAdBgNVHQ4EFgQUlnksH9PsuKBkDcPA\n\
+        c3XsER3flZIwBQYDK2VwA0EA9unqdaL6a9w5E2stxjwSO9itBzWILdbBmLRziAeJ\n\
+        5gH+BGr4OtLmGBZW8Xbsirk3hIK2V3XQx4hQD//16HtkCQ==\n\
+        -----END CERTIFICATE-----";
+
+    // Empty subject and a critical subjectAlt.
+    const CRITICAL_SUBJECT_ALT: &str = "\
+        -----BEGIN CERTIFICATE-----\n\
+        MIIBETCBxKADAgECAgEBMAUGAytlcDAAMB4XDTI2MTEyMjA0MjIwMloXDTM2MTEx\n\
+        OTA0MjIwMlowADAqMAUGAytlcAMhAK8VErYKyuJ4K2LKnuEQmGQowjyLhbXXXzrR\n\
+        gGLxdtOgo2MwYTArBgNVHREBAf8EITAfhh1zcGlmZmU6Ly9leGFtcGxlLm9yZy93\n\
+        b3JrbG9hZDATBgNVHSUEDDAKBggrBgEFBQcDAjAdBgNVHQ4EFgQUlnksH9PsuKBk\n\
+        DcPAc3XsER3flZIwBQYDK2VwA0EAtsQe2QxZxpPcIn+pig5TkjZwVExe0VS6CFTX\n\
+        1rg8nv2251v7T/hJLnmSl5LC5Oo1JKOXNIAZPtFFymyr2a/QCQ==\n\
+        -----END CERTIFICATE-----";
+
+    // Empty subject and a critical subjectAlt without any names.
+    const EMPTY_SUBJECT_ALT: &str = "\
+        -----BEGIN CERTIFICATE-----\n\
+        MIIBIjCB1aADAgECAhQ37RkVH46RafpAQnEA/o2dmAn5jDAFBgMrZXAwADAeFw0y\n\
+        NjExMjMwNzUzMzhaFw0zNjExMjAwNzUzMzhaMAAwKjAFBgMrZXADIQCjxeLz2IGi\n\
+        gJBAyFnRlW4TyQzt7oUFxmkAs925vLBCOKNhMF8wHQYDVR0OBBYEFCdKXanKlZID\n\
+        etJhiSy20HBPZWulMB8GA1UdIwQYMBaAFCdKXanKlZIDetJhiSy20HBPZWulMA8G\n\
+        A1UdEwEB/wQFMAMBAf8wDAYDVR0RAQH/BAIwADAFBgMrZXADQQDGt/wAKoG22Vm6\n\
+        xTE0Q2uEzYUhp2nAu1weVKXpuKPJ36cn3HjsbHpQwhFIB4ut8fjD3nncbBMpg6GQ\n\
+        odDS/hMA\n\
+        -----END CERTIFICATE-----";
+
+    // Empty subject and a critical subjectAlt with an invalid DNS name.
+    const INVALID_SUBJECT_ALT_NAME: &str = "\
+        -----BEGIN CERTIFICATE-----\n\
+        MIIBJTCB2KADAgECAhR1HQVXxkjYXKWo8UDrgTCoqgcOJjAFBgMrZXAwADAeFw0y\n\
+        NjExMjMwNzUzMzhaFw0zNjExMjAwNzUzMzhaMAAwKjAFBgMrZXADIQCjxeLz2IGi\n\
+        gJBAyFnRlW4TyQzt7oUFxmkAs925vLBCOKNkMGIwHQYDVR0OBBYEFCdKXanKlZID\n\
+        etJhiSy20HBPZWulMB8GA1UdIwQYMBaAFCdKXanKlZIDetJhiSy20HBPZWulMA8G\n\
+        A1UdEwEB/wQFMAMBAf8wDwYDVR0RAQH/BAUwA4IB/zAFBgMrZXADQQDr+CdvQ0jo\n\
+        i3ZAizvVsFgbhUALY4JvQ3qS0pxcp5xe55vBf3FRv0+bOS9Xgs0+8IjtvERt3LmO\n\
+        K7dV1Cxw06cF\n\
+        -----END CERTIFICATE-----";
+
+    // Empty subject and a critical subjectAlt with a URI and an invalid DNS name.
+    const INVALID_SUBJECT_ALT_NAMES: &str = "\
+        -----BEGIN CERTIFICATE-----\n\
+        MIIBOzCB7qADAgECAhRSe1KXyiyYt4kfvYP8fCFYoPnIUTAFBgMrZXAwADAeFw0y\n\
+        NjExMjMwNzUzMzhaFw0zNjExMjAwNzUzMzhaMAAwKjAFBgMrZXADIQCjxeLz2IGi\n\
+        gJBAyFnRlW4TyQzt7oUFxmkAs925vLBCOKN6MHgwHQYDVR0OBBYEFCdKXanKlZID\n\
+        etJhiSy20HBPZWulMB8GA1UdIwQYMBaAFCdKXanKlZIDetJhiSy20HBPZWulMA8G\n\
+        A1UdEwEB/wQFMAMBAf8wJQYDVR0RAQH/BBswGYYUc3BpZmZlOi8vZXhhbXBsZS5v\n\
+        cmeCAf8wBQYDK2VwA0EAU91TwVJfhYfxXvAqldaFSvqjBQogKaAb8LJJuKGcI5xI\n\
+        4w0dkkkUZHTsp8sq6BuDbzL2Uzz+jBt8VccBXMMZAg==\n\
+        -----END CERTIFICATE-----";
+
+    // Empty subject and a critical subjectAlt with a DNS name.
+    const DNS_SUBJECT_ALT: &str = "\
+        -----BEGIN CERTIFICATE-----\n\
+        MIIBODCB66ADAgECAhQJN8jzaAnB05vdbYsF9oxX/QpeVTAFBgMrZXAwADAeFw0y\n\
+        NjExMjMwNzUzMzhaFw0zNjExMjAwNzUzMzhaMAAwKjAFBgMrZXADIQCjxeLz2IGi\n\
+        gJBAyFnRlW4TyQzt7oUFxmkAs925vLBCOKN3MHUwHQYDVR0OBBYEFCdKXanKlZID\n\
+        etJhiSy20HBPZWulMB8GA1UdIwQYMBaAFCdKXanKlZIDetJhiSy20HBPZWulMA8G\n\
+        A1UdEwEB/wQFMAMBAf8wIgYDVR0RAQH/BBgwFoIUd29ya2xvYWQuZXhhbXBsZS5v\n\
+        cmcwBQYDK2VwA0EAgBe/lxP71TpkFzk3rCeyq/7MOrBNXBxaxapqq8y/WKngRbDu\n\
+        6j1NDSgli9boMFGUFhENtShnr4BwY5cfaidvAQ==\n\
+        -----END CERTIFICATE-----";
+
+    // `DNS_SUBJECT_ALT` with its subjectAlt extension repeated. The signature
+    // doesn't match: the guard's parser doesn't check it.
+    const DUPLICATE_SUBJECT_ALT: &str = "\
+        -----BEGIN CERTIFICATE-----\n\
+        MIIBXzCCARGgAwIBAgIUCTfI82gJwdOb3W2LBfaMV/0KXlUwBQYDK2VwMAAwHhcN\n\
+        MjYxMTIzMDc1MzM4WhcNMzYxMTIwMDc1MzM4WjAAMCowBQYDK2VwAyEAo8Xi89iB\n\
+        ooCQQMhZ0ZVuE8kM7e6FBcZpALPdubywQjijgZwwgZkwHQYDVR0OBBYEFCdKXanK\n\
+        lZIDetJhiSy20HBPZWulMB8GA1UdIwQYMBaAFCdKXanKlZIDetJhiSy20HBPZWul\n\
+        MA8GA1UdEwEB/wQFMAMBAf8wIgYDVR0RAQH/BBgwFoIUd29ya2xvYWQuZXhhbXBs\n\
+        ZS5vcmcwIgYDVR0RAQH/BBgwFoIUd29ya2xvYWQuZXhhbXBsZS5vcmcwBQYDK2Vw\n\
+        A0EAgBe/lxP71TpkFzk3rCeyq/7MOrBNXBxaxapqq8y/WKngRbDu6j1NDSgli9bo\n\
+        MFGUFhENtShnr4BwY5cfaidvAQ==\n\
+        -----END CERTIFICATE-----";
+
+    fn parse(pem: &[u8]) -> Result<bool> {
+        let cert = CertificateDer::from_pem_slice(pem).unwrap();
+        let chain = [CertificateData(cert.to_vec())];
+        Certificate::parse(&chain).map(|cert| cert.subject().is_empty())
+    }
+
+    #[test]
+    fn empty_subject() {
+        assert!(matches!(parse(NO_SUBJECT_ALT.as_bytes()), Err(Error::NoSubject)));
+        assert!(matches!(parse(BAD_SUBJECT_ALT.as_bytes()), Err(Error::Parse(_))));
+        assert!(matches!(parse(EMPTY_SUBJECT_ALT.as_bytes()), Err(Error::Parse(_))));
+        assert!(matches!(parse(INVALID_SUBJECT_ALT_NAME.as_bytes()), Err(Error::Parse(_))));
+        assert!(matches!(parse(INVALID_SUBJECT_ALT_NAMES.as_bytes()), Err(Error::Parse(_))));
+        assert!(matches!(
+            parse(NON_CRITICAL_SUBJECT_ALT.as_bytes()),
+            Err(Error::NonCriticalSubjectAlt)
+        ));
+
+        assert!(matches!(
+            parse(DUPLICATE_SUBJECT_ALT.as_bytes()),
+            Err(Error::Parse(X509Error::DuplicateExtensions))
+        ));
+
+        assert!(matches!(parse(CRITICAL_SUBJECT_ALT.as_bytes()), Ok(true)));
+        assert!(matches!(parse(DNS_SUBJECT_ALT.as_bytes()), Ok(true)));
+    }
+
+    #[test]
+    fn non_empty_subject() {
+        let client = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"), "/../../examples/tls/private/ed25519_cert.pem"
+        ));
+
+        assert!(matches!(parse(client), Ok(false)));
+    }
 }
