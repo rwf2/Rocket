@@ -9,11 +9,10 @@ use crate::trip_wire::TripWire;
 
 /// A request guard and future for graceful shutdown.
 ///
-/// A server shutdown is manually requested by calling [`Shutdown::notify()`]
-/// or, if enabled, through [automatic triggers] like `Ctrl-C`. Rocket will stop accepting new
-/// requests, finish handling any pending requests, wait a grace period before
-/// cancelling any outstanding I/O, and return `Ok()` to the caller of
-/// [`Rocket::launch()`]. Graceful shutdown is configured via
+/// A shutdown can be requested manually by calling [`Shutdown::notify()`]
+/// or via [automatic triggers] such as `Ctrl-C`. Once a shutdown is
+/// requested, Rocket stops accepting new connections and allows pending
+/// requests to complete. Graceful shutdown is configured via
 /// [`config::Shutdown`](crate::config::Shutdown).
 ///
 /// [`Rocket::launch()`]: crate::Rocket::launch()
@@ -38,8 +37,10 @@ use crate::trip_wire::TripWire;
 /// See the [`stream`](crate::response::stream#graceful-shutdown) docs for an
 /// example of detecting shutdown in an infinite responder.
 ///
-/// Additionally, a completed shutdown request resolves the future returned from
-/// [`Rocket::launch()`](crate::Rocket::launch()):
+/// When shutdown completes successfully, [`Rocket::launch()`] returns `Ok`.
+/// Note that a handler can continue to run even after its connection has
+/// been closed. If Rocket is still handling a request when it finishes
+/// waiting for outstanding I/O, [`Rocket::launch()`] returns an error.
 ///
 /// ```rust,no_run
 /// # #[macro_use] extern crate rocket;
@@ -59,7 +60,6 @@ use crate::trip_wire::TripWire;
 ///         .launch()
 ///         .await;
 ///
-///     // If the server shut down (by visiting `/shutdown`), `result` is `Ok`.
 ///     result.expect("server failed unexpectedly");
 /// }
 /// ```
@@ -70,10 +70,9 @@ pub struct Shutdown(pub(crate) TripWire);
 impl Shutdown {
     /// Notify the application to shut down gracefully.
     ///
-    /// This function returns immediately; pending requests will continue to run
-    /// until completion or expiration of the grace period, which ever comes
-    /// first, before the actual shutdown occurs. The grace period can be
-    /// configured via [`Shutdown::grace`](crate::config::Shutdown::grace).
+    /// This function returns immediately. Rocket allows pending requests to
+    /// complete for up to [`grace`](crate::config::Shutdown::grace) seconds
+    /// before it begins to close their connections.
     ///
     /// ```rust
     /// # use rocket::*;

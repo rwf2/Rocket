@@ -106,6 +106,13 @@ impl fmt::Display for Sig {
 /// proceed nominally. Rocket waits at most `mercy` seconds for connections to
 /// shutdown before forcefully terminating all connections.
 ///
+/// Closing a connection does not cancel the handler or response fairings
+/// for a request on that connection. If a request is still being processed
+/// when Rocket finishes waiting for outstanding I/O, [`Rocket::launch()`]
+/// returns an error.
+///
+/// [`Rocket::launch()`]: crate::Rocket::launch()
+///
 /// # Runaway I/O
 ///
 /// If tasks are _still_ executing after both periods _and_ a Rocket configured

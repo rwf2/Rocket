@@ -175,13 +175,10 @@ pub type Result<T = Rocket<Build>, E = Rocket<Build>> = std::result::Result<T, E
 ///     shutdown has commenced but not completed; no new requests are accepted
 ///     but the application may still be actively serving existing requests.
 ///
-///     Rocket guarantees, however, that all requests are completed or aborted
-///     once [grace and mercy periods] have expired. This implies that a
-///     shutdown fairing that (asynchronously) sleeps for `grace + mercy + ε`
-///     seconds before executing any logic will execute said logic after all
-///     requests have been processed or aborted. Note that such fairings may
-///     wish to operate using the `Ok` return value of [`Rocket::launch()`]
-///     instead.
+///     A handler can continue to run after its client disconnects, even
+///     after the [grace and mercy periods] have elapsed. To perform an
+///     operation once all requests have completed, do so after
+///     [`Rocket::launch()`] returns `Ok`.
 ///
 ///     All registered shutdown fairings are run concurrently; resolution of all
 ///     fairings is awaited before resuming shutdown. Shutdown fairings do not

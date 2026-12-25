@@ -88,14 +88,22 @@ For any deployment, it's important to keep in mind:
      by default, but other environments may send other signals which you might
      need to enable as [triggers].
 
+     Note that a request handler and its response fairings can continue to
+     run even after the client has disconnected. For instance, a handler
+     awaiting the result of a database query can continue to do so
+     indefinitely. If you'd like to limit how long a query can run or how
+     many can run concurrently, do so in your application or at the database.
+     To be notified when Rocket is shutting down, a long-running handler can
+     await [`Shutdown`].
+
 The following section addresses these concerns and more for common deployment
 scenarios.
 
 [DDoS mitigation]: @github/issues/1405
-[graceful shutdown]: @api/v0.5/rocket/shutdown/struct.ShutdownConfig.html
+[graceful shutdown]: @api/v0.5/rocket/config/struct.Shutdown.html
 [`Shutdown`]: @api/v0.5/rocket/struct.Shutdown.html
-[shutdown fairings]: @api/v0.5/rocket/fairing/trait.Fairing.html#shutdown
-[triggers]: @api/v0.5/rocket/shutdown/struct.ShutdownConfig.html#triggers
+[shutdown fairings]: @api/v0.5/rocket/fairing/trait.Fairing.html#method.on_shutdown
+[triggers]: @api/v0.5/rocket/config/struct.Shutdown.html#triggers
 
 ## Common Scenarios
 
