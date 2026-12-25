@@ -159,7 +159,7 @@ impl<'v> NameView<'v> {
         let string = &self.name[self.end..];
         let bytes = string.as_bytes();
         let shift = match bytes.get(0) {
-            None | Some(b'=') => 0,
+            None => 0,
             Some(b'[') => match memchr::memchr(b']', bytes) {
                 Some(j) => j + 1,
                 None => bytes.len(),
