@@ -80,6 +80,18 @@ For any deployment, it's important to keep in mind:
      ever completing a file upload! Ensure that the proxy terminating HTTP/2
      also times out individual streams.
 
+     If your application makes use of WebSockets, you'll want to configure
+     both `max_frame_size` and `max_message_size` via [`WebSocket::config()`].
+     A single message can span any number of frames. Thus, even if we limit
+     the size of each frame to 1KiB, Rocket can still buffer an entire 64MiB
+     message per connection by default. A proxy that simply tunnels the
+     connection cannot enforce either limit.
+
+     Keep in mind that passing `rocket_ws::Config::default()` to `config()`
+     increases the size of each connection's read buffer from 8KiB to 128KiB.
+     To retain the default of 8KiB, call `.read_buffer_size(8 * 1024)` on the
+     configuration as well.
+
   4. **Service Management**
 
      As your application matures, you'll need to deploy updated versions to your
@@ -110,6 +122,7 @@ For any deployment, it's important to keep in mind:
 The following section addresses these concerns and more for common deployment
 scenarios.
 
+[`WebSocket::config()`]: @api/v0.5/rocket_ws/struct.WebSocket.html#method.config
 [connection timeouts]: ../configuration/#connection-timeouts
 [DDoS mitigation]: @github/issues/1405
 [graceful shutdown]: @api/v0.5/rocket/config/struct.Shutdown.html
