@@ -243,7 +243,7 @@ fn data_guard_limits_and_caps() {
             }
         }
 
-        // Value fields use the `data-form` limit.
+        // Value fields use the form's limits, even when `string` is smaller.
         let response = client.post("/string")
             .header("multipart/form-data; boundary=X".parse::<ContentType>().unwrap())
             .body(multipart(r#"name="value""#, b"12345")).dispatch();

@@ -230,11 +230,35 @@ key corresponds to a data type and each value corresponds to the maximum size in
 bytes Rocket should accept for that type. Rocket can parse both integers
 (`32768`) or SI unit based strings (`"32KiB"`) as limits.
 
-By default, Rocket specifies a `32 KiB` limit for incoming forms. Since Rocket
-requires specifying a read limit whenever data is read, external data guards may
-also choose to have a configure limit via the `limits` parameter. The
-[`Json`](@api/v0.5/rocket/serde/json/struct.Json.html) type, for instance, uses the
-`limits.json` parameter.
+For instance, the [`Form`](../requests/#forms) data guard uses the `form`
+limit (`32KiB` by default) for URL-encoded forms and the `data-form` limit
+(`2MiB` by default) for [multipart forms](../requests/#multipart).
+
+Recall the [`Upload` form](../requests/#multipart) from the requests section.
+Say we'd like to allow users to upload files up to 10MiB in size. We'll need
+to increase the limit on an individual file _and_ the limit on the form as a
+whole, leaving some room for the remaining fields.
+
+```toml
+[default.limits]
+file = "10MiB"
+data-form = "12MiB"
+```
+
+With this configuration, a user can upload a 10MiB file but cannot submit a
+10MiB _value_ for the same field! Recall that Rocket reads value fields into
+memory. The `data-form-buffer` limit, which we've left at its default of
+8MiB, applies to the combined size of all such values, field names, and file
+names.
+
+Note that Rocket can use more than 8MiB of memory to parse the form. The
+multipart parser can read ahead, for instance, and a data guard like
+`String` reads the contents of a data field into memory.
+
+Since Rocket requires specifying a limit whenever data is read, your own data
+guards can likewise make use of the `limits` parameter. The
+[`Json`](@api/v0.5/rocket/serde/json/struct.Json.html) data guard, for
+instance, uses `limits.json`.
 
 ### TLS
 

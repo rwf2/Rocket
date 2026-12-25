@@ -14,11 +14,10 @@ use crate::http::uncased::Uncased;
 /// limit for "form" is set to `256`, only 256 bytes from an incoming non-data
 /// form (that is, url-encoded) will be accepted.
 ///
-/// To help in preventing DoS attacks, all incoming data reads must capped by a
-/// limit. As such, all data guards impose a limit. The _name_ of the limit is
-/// dictated by the data guard or type itself. For instance, [`Form`] imposes
-/// the `form` limit for value-based forms and `data-form` limit for data-based
-/// forms.
+/// Each data guard chooses the limits it applies. For example, [`Form`] uses
+/// `form` for URL-encoded forms and `data-form` for multipart forms. It also
+/// limits the names and values it buffers for multipart forms with
+/// `data-form-buffer`.
 ///
 /// If a limit is exceeded, a guard will typically fail. The [`Capped`] type
 /// allows retrieving some data types even when the limit is exceeded.
@@ -53,18 +52,23 @@ use crate::http::uncased::Uncased;
 ///
 /// The following table details recognized built-in limits used by Rocket.
 ///
-/// | Limit Name        | Default | Type         | Description                           |
-/// |-------------------|---------|--------------|---------------------------------------|
-/// | `form`            | 32KiB   | [`Form`]     | entire non-data-based form            |
-/// | `data-form`       | 2MiB    | [`Form`]     | entire data-based form                |
-/// | `file`            | 1MiB    | [`TempFile`] | [`TempFile`] data guard or form field |
-/// | `file/$ext`       | _N/A_   | [`TempFile`] | file form field with extension `$ext` |
-/// | `string`          | 8KiB    | [`String`]   | data guard or form field              |
-/// | `string`          | 8KiB    | [`&str`]     | data guard or form field              |
-/// | `bytes`           | 8KiB    | [`Vec<u8>`]  | data guard                            |
-/// | `bytes`           | 8KiB    | [`&[u8]`]    | data guard or form field              |
-/// | `json`            | 1MiB    | [`Json`]     | JSON data and form payloads           |
-/// | `msgpack`         | 1MiB    | [`MsgPack`]  | MessagePack data and form payloads    |
+/// | Limit Name          | Default | Type         | Description                           |
+/// |---------------------|---------|--------------|---------------------------------------|
+/// | `form`              | 32KiB   | [`Form`]     | entire URL-encoded form               |
+/// | `data-form`         | 2MiB    | [`Form`]     | entire multipart form                 |
+/// | `data-form-buffer`  | 8MiB    | [`Form`]     | buffered multipart names and values   |
+/// | `file`              | 1MiB    | [`TempFile`] | [`TempFile`] data guard or form field |
+/// | `file/$ext`         | _N/A_   | [`TempFile`] | file form field with extension `$ext` |
+/// | `string`            | 8KiB    | [`String`]   | data guard or form field              |
+/// | `string`            | 8KiB    | [`&str`]     | data guard or form field              |
+/// | `bytes`             | 8KiB    | [`Vec<u8>`]  | data guard                            |
+/// | `bytes`             | 8KiB    | [`&[u8]`]    | data guard or form field              |
+/// | `json`              | 1MiB    | [`Json`]     | JSON data and form payloads           |
+/// | `msgpack`           | 1MiB    | [`MsgPack`]  | MessagePack data and form payloads    |
+///
+/// The limits for individual types apply to request bodies and multipart
+/// data fields. Value fields are already buffered under the
+/// [form's limits](crate::form::Form#data-limits).
 ///
 /// [`TempFile`]: crate::fs::TempFile
 /// [`Json`]: crate::serde::json::Json
@@ -134,6 +138,7 @@ impl Default for Limits {
         Limits::new()
             .limit("form", Limits::FORM)
             .limit("data-form", Limits::DATA_FORM)
+            .limit("data-form-buffer", Limits::DATA_FORM_BUFFER)
             .limit("file", Limits::FILE)
             .limit("string", Limits::STRING)
             .limit("bytes", Limits::BYTES)
@@ -148,6 +153,9 @@ impl Limits {
 
     /// Default limit for data-based forms.
     pub const DATA_FORM: ByteUnit = ByteUnit::Mebibyte(2);
+
+    /// Default limit for buffered names and values in a multipart form.
+    pub const DATA_FORM_BUFFER: ByteUnit = ByteUnit::Mebibyte(8);
 
     /// Default limit for temporary files.
     pub const FILE: ByteUnit = ByteUnit::Mebibyte(1);

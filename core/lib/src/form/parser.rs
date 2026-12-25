@@ -14,6 +14,9 @@ pub struct MultipartParser<'r, 'i> {
     request: &'r Request<'i>,
     buffer: &'r SharedStack<String>,
     source: Multipart<'r>,
+    // The shared limit for retained names and values, and how much remains.
+    buffer_limit: u64,
+    buffer_left: u64,
     done: bool,
 }
 
@@ -67,6 +70,12 @@ impl<'r, 'i> Parser<'r, 'i> {
             .get("data-form")
             .unwrap_or(Limits::DATA_FORM);
 
+        let buffer_limit = req.limits()
+            .get("data-form-buffer")
+            .unwrap_or(Limits::DATA_FORM_BUFFER)
+            .min(form_limit)
+            .as_u64();
+
         // Increase internal limit by 1 so multer can limit to `form_limit`.
         let stream = data.open(form_limit + 1);
         let constraints = multer::Constraints::new()
@@ -78,6 +87,8 @@ impl<'r, 'i> Parser<'r, 'i> {
             request: req,
             buffer: local_cache_once!(req, SharedStack::new()),
             source: Multipart::with_reader_with_constraints(stream, boundary, constraints),
+            buffer_limit,
+            buffer_left: buffer_limit,
             done: false,
         }))
     }
@@ -151,6 +162,18 @@ mod raw_str_parse_tests {
 }
 
 impl<'r, 'i> MultipartParser<'r, 'i> {
+    /// Counts `n` bytes against the `data-form-buffer` limit. If doing so
+    /// exceeds the limit, parsing is over, and an error is returned.
+    fn count(&mut self, n: usize) -> Result<'r, ()> {
+        let Some(left) = self.buffer_left.checked_sub(n as u64) else {
+            self.done = true;
+            return Err(Error::from((None, Some(self.buffer_limit))).with_entity(Entity::Form));
+        };
+
+        self.buffer_left = left;
+        Ok(())
+    }
+
     /// Returns `None` when there are no further fields. Otherwise tries to
     /// parse the next multipart form field and returns the result.
     async fn next(&mut self) -> Option<Result<'r, Field<'r, 'i>>> {
@@ -158,7 +181,7 @@ impl<'r, 'i> MultipartParser<'r, 'i> {
             return None;
         }
 
-        let field = match self.source.next_field().await {
+        let mut field = match self.source.next_field().await {
             Ok(Some(field)) => field,
             Ok(None) => return None,
             Err(e) => {
@@ -166,6 +189,11 @@ impl<'r, 'i> MultipartParser<'r, 'i> {
                 return Some(Err(e.into()));
             }
         };
+
+        let names = field.name().map_or(0, |s| s.len()) + field.file_name().map_or(0, |s| s.len());
+        if let Err(e) = self.count(names) {
+            return Some(Err(e));
+        }
 
         // A field with a content-type or file name is data; one without is
         // "value" if it's UTF-8 and data otherwise.
@@ -193,33 +221,32 @@ impl<'r, 'i> MultipartParser<'r, 'i> {
                 data: Data::from(field),
             })
         } else {
-            let (mut buf, len) = match field.name() {
-                Some(s) => (s.to_string(), s.len()),
-                None => (String::new(), 0)
-            };
+            // Count each chunk before copying it into the value buffer.
+            let mut bytes = Vec::new();
+            loop {
+                match field.chunk().await {
+                    Ok(Some(chunk)) => match self.count(chunk.len()) {
+                        Ok(()) => bytes.extend_from_slice(&chunk),
+                        Err(e) => return Some(Err(e)),
+                    },
+                    Ok(None) => break,
+                    Err(e) => {
+                        self.done = true;
+                        return Some(Err(e.into()));
+                    }
+                }
+            }
 
-            let bytes = match field.bytes().await {
-                Ok(bytes) => bytes,
+            let name = field.name().map_or("", |name| self.buffer.push(name));
+            match String::from_utf8(bytes) {
+                Ok(text) => Either::Left(ValueField::from((name, self.buffer.push(text)))),
                 Err(e) => {
-                    self.done = true;
-                    return Some(Err(e.into()));
-                }
-            };
-
-            match std::str::from_utf8(&bytes) {
-                Ok(text) => {
-                    buf.push_str(text);
-                    let name_val = self.buffer.push_split(buf, len);
-                    Either::Left(ValueField::from(name_val))
-                }
-                Err(_) => {
-                    let name = self.buffer.push(buf);
                     Either::Right(DataField {
                         content_type: ContentType::Binary,
                         request: self.request,
                         name: NameView::new(name),
                         file_name: None,
-                        data: Data::local(bytes.into()),
+                        data: Data::local(e.into_bytes()),
                     })
                 }
             }

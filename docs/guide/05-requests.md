@@ -923,6 +923,8 @@ use rocket::fs::TempFile;
 
 #[derive(FromForm)]
 struct Upload<'r> {
+    #[field(validate = len(..=8192))]
+    title: &'r str,
     save: bool,
     file: TempFile<'r>,
 }
@@ -931,16 +933,40 @@ struct Upload<'r> {
 fn upload_form(upload: Form<Upload<'_>>) { /* .. */ }
 ```
 
+Typically, a browser will submit `file` as a [data field] and `title` as a
+[value field]. As before, [`TempFile`] streams the file directly to disk,
+subject to the `file` or `file/$ext` [limit][limits]. The `&str`, on the
+other hand, simply borrows the value Rocket has read into memory.
+
+If we were to submit a _value_ field named `file`, however, `TempFile` would
+borrow the value just like `&str`! The [`data-form-buffer`][limits] limit
+applies to the combined size of all such values, field names, and file names.
+It defaults to 8MiB. The [`data-form`][limits] limit, on the other hand,
+applies to the _entire_ form, files and all, and defaults to 2MiB.
+
+! note: Why validate the length of `title`?
+
+  Just as `file` can be submitted as a value field, `title` can be submitted
+  as a data field, in which case the `string` limit applies. The
+  [`len(..=8192)` validator](#ad-hoc-validation) ensures that `title` is at
+  most 8KiB long in _either_ case.
+
+[limits]: ../configuration/#limits
+[data field]: @api/v0.5/rocket/form/struct.DataField.html
+[value field]: @api/v0.5/rocket/form/struct.ValueField.html
 [`Form`]: @api/v0.5/rocket/form/struct.Form.html
 [`FromForm`]: @api/v0.5/rocket/form/trait.FromForm.html
 [`FromFormField`]: @api/v0.5/rocket/form/trait.FromFormField.html
 
 ### Parsing Strategy
 
-Rocket's `FromForm` parsing is _lenient_ by default: a `Form<T>` will parse
-successfully from an incoming form even if it contains extra, duplicate, or
-missing fields. Extras or duplicates are ignored -- no validation or parsing of
-the fields occurs -- and missing fields are filled with defaults when available.
+Rocket's `FromForm` parsing is _lenient_ by default. Extra fields are ignored
+and missing fields are filled in with defaults when available. For instance,
+if we were to submit the `Upload` form above with two `title` fields, an extra
+`author` field, and no `save` field, Rocket would use the _first_ `title`,
+ignore `author`, and set `save` to `false`. Even ignored fields count towards
+the form's [limits].
+
 To change this behavior and make form parsing _strict_, use the
 [`Form<Strict<T>>`] data type, which emits errors if there are any extra or
 missing fields, irrespective of defaults.

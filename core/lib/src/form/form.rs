@@ -78,18 +78,11 @@ use crate::form::prelude::*;
 ///
 /// ## Data Limits
 ///
-/// The total amount of data accepted by the `Form` data guard is limited by the
-/// following limits:
-///
-/// | Limit Name  | Default | Description                        |
-/// |-------------|---------|------------------------------------|
-/// | `form`      | 32KiB   | total limit for url-encoded forms  |
-/// | `data-form` | 2MiB    | total limit for multipart forms    |
-/// | `*`         | N/A     | each field type has its own limits |
-///
-/// As noted above, each form field type (a form guard) typically imposes its
-/// own limits. For example, the `&str` form guard imposes a data limit of
-/// `string` when multipart data is streamed.
+/// | Limit Name          | Default | Description                               |
+/// |---------------------|---------|-------------------------------------------|
+/// | `form`              | 32KiB   | entire URL-encoded form                   |
+/// | `data-form`         | 2MiB    | entire multipart form                     |
+/// | `data-form-buffer`  | 8MiB    | buffered values and names across the form |
 ///
 /// ### URL-Encoded Forms
 ///
@@ -101,30 +94,38 @@ use crate::form::prelude::*;
 ///
 /// ### Multipart Forms
 ///
-/// The `data-form` limit specifies the data limit for an entire multipart form
-/// data stream. It defaults to 2MiB. Multipart data is streamed, and form
-/// fields are processed into [`DataField`]s or [`ValueField`]s as they arrive.
-/// If the commutative data received while streaming exceeds the limit, parsing
-/// is aborted, an error is created and pushed via [`FromForm::push_error()`],
-/// and the form is finalized.
+/// The `data-form` limit applies to the entire multipart form. Rocket streams
+/// parts with a file name or a parseable Content-Type to the receiving guard.
+/// It buffers other parts to determine whether they contain a UTF-8 value or
+/// binary data.
+///
+/// The `data-form-buffer` limit counts the bytes buffered this way, including
+/// ignored fields, plus the field names and file names of all parts. It
+/// defaults to 8MiB. The entire form, however, is still subject to the
+/// `data-form` limit, which defaults to 2MiB.
+///
+/// Exceeding either limit stops parsing, reports a length error via
+/// [`FromForm::push_error()`], and finalizes the form.
+///
+/// Note that the parser also uses memory for read-ahead and allocation
+/// overhead.
 ///
 /// ### Individual Fields
 ///
-/// Individual fields _may_ have data limits as well. The type of the field
-/// determines whether there is a data limit. For instance, the `&str` type
-/// imposes the `string` data limit. Consult the type's documentation or
-/// [`FromFormField`] for details.
+/// A guard reading a [`DataField`] can impose its own data limit. For example,
+/// `&str` reads up to the `string` limit. A [`ValueField`] already contains
+/// the text buffered under the form's limits, and the `&str` guard borrows it.
+/// Consult the type's documentation or [`FromFormField`] for details.
 ///
 /// ### Changing Limits
 ///
-/// To change data limits, set the `limits.form` and/or `limits.data-form`
-/// configuration parameters. For instance, to increase the URL-encoded forms
-/// limit to 128KiB for all environments, you might add the following to your
-/// `Rocket.toml`:
+/// Set the `limits.form`, `limits.data-form`, and `limits.data-form-buffer`
+/// configuration parameters. For instance, to increase the URL-encoded form
+/// limit to 128KiB for all environments, add the following to `Rocket.toml`:
 ///
 /// ```toml
 /// [global.limits]
-/// form = 128KiB
+/// form = "128KiB"
 /// ```
 ///
 /// See the [`Limits`](crate::data::Limits) and [`config`](crate::config) docs

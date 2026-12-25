@@ -111,12 +111,11 @@ pub use serde_json;
 ///
 /// ### Incoming Data Limits
 ///
-/// The default size limit for incoming JSON data is 1MiB. Setting a limit
-/// protects your application from denial of service (DoS) attacks and from
-/// resource exhaustion through high memory consumption. The limit can be
-/// increased by setting the `limits.json` configuration parameter. For
-/// instance, to increase the JSON limit to 5MiB for all environments, you may
-/// add the following to your `Rocket.toml`:
+/// When reading a request body or a form data field, `Json` uses `limits.json`
+/// (1MiB by default). For a value field, it parses the text buffered under
+/// the [form's limits](crate::form::Form#data-limits).
+/// To increase the JSON data limit to 5MiB for all environments, add the
+/// following to your `Rocket.toml`:
 ///
 /// ```toml
 /// [global.limits]

@@ -107,14 +107,18 @@ pub type Outcome<'r, T, E = <T as FromData<'r>>::Error>
 ///
 ///   * Forms: [`Form<T>`]
 ///
-///     _Limited by the `form` or `data-form` [data limit]._
+///     _Limited by the `form`, `data-form`, and `data-form-buffer`
+///     [data limits][data limit]._
 ///
 ///     Parses the incoming data stream into fields according to Rocket's [field
 ///     wire format], pushes each field to `T`'s [`FromForm`] [push parser], and
-///     finalizes the form. Parsing is done on the stream without reading the
-///     data into memory. If the request has as a [`ContentType::Form`], the
-///     `form` limit is applied, otherwise if the request has a
-///     [`ContentType::FormData`], the `data-form` limit is applied.
+///     finalizes the form.
+///
+///     Rocket reads an entire URL-encoded form into memory, up to the `form`
+///     limit. A multipart form, on the other hand, is parsed one field at a
+///     time. The `data-form` limit applies to the entire form and the
+///     `data-form-buffer` limit to the names and values Rocket buffers. See
+///     [`Form`'s data limits](crate::form::Form#data-limits) for details.
 ///
 ///     - **Fails:** On I/O errors while reading the data, or if the data fails
 ///     to parse as a `T` according to its `FromForm` implementation. The errors

@@ -16,9 +16,9 @@ use either::Either;
 
 /// A data and form guard that streams data into a temporary file.
 ///
-/// `TempFile` is a data and form field (both value and data fields) guard that
-/// streams incoming data into file in a temporary location. The file is deleted
-/// when the `TempFile` handle is dropped unless it is persisted with
+/// `TempFile` streams a request body or form data field into a temporary
+/// file. For a form value field, it borrows the buffered value. A temporary
+/// file is deleted when its handle is dropped unless it is persisted with
 /// [`TempFile::persist_to()`] or copied with [`TempFile::copy_to()`].
 ///
 /// # Hazards
@@ -57,13 +57,13 @@ use either::Either;
 /// guard, the extension is identified by the Content-Type of the request, if
 /// any. If there is no Content-Type, the limit `file` is used.
 ///
-/// Multipart data fields without a Content-Type use [`ContentType::Binary`],
-/// so `file/bin` applies when configured, and `file` otherwise. A field's file
-/// name does not select its limit.
+/// Multipart data fields without a parseable Content-Type use
+/// [`ContentType::Binary`], so `file/bin` applies when configured, and `file`
+/// otherwise. A field's file name does not select its limit.
 ///
-/// Value fields are buffered in memory. Data fields, including multipart fields
-/// with a file name, are stored in `temp_dir`, which must exist and
-/// be writable.
+/// The file limits apply when reading data into `temp_dir`, which must exist
+/// and be writable. Value fields are buffered under the
+/// [form's limits](crate::form::Form#data-limits).
 ///
 /// # Cappable
 ///
@@ -500,8 +500,8 @@ impl<'v> TempFile<'v> {
     ///
     /// A multipart data form field can optionally specify the content-type of a
     /// file. A browser will typically sniff the file's extension to set the
-    /// content-type. This method returns that value, if it was specified.
-    /// For multipart data fields without a Content-Type, this is
+    /// content-type. This method returns that value if Rocket can parse it.
+    /// For multipart data fields without a parseable Content-Type, this is
     /// [`ContentType::Binary`]. For value fields, this is `None`.
     ///
     /// ```rust

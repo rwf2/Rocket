@@ -119,12 +119,12 @@ use crate::http::uncased::AsUncased;
 /// | (un)signed int         | _inherit_   | **no default**    | No     | Yes    | `{u,i}{size,8,16,32,64,128}`                       |
 /// | _nonzero_ int          | _inherit_   | **no default**    | No     | Yes    | `NonZero{I,U}{size,8,16,32,64,128}`                |
 /// | float                  | _inherit_   | **no default**    | No     | Yes    | `f{32,64}`                                         |
-/// | `&str`                 | _inherit_   | **no default**    | Yes    | Yes    | Percent-decoded. Data limit `string` applies.      |
-/// | `&[u8]`                | _inherit_   | **no default**    | Yes    | Yes    | Raw bytes. Data limit `bytes` applies.             |
+/// | `&str`                 | _inherit_   | **no default**    | Yes    | Yes    | The `string` limit applies to data fields.         |
+/// | `&[u8]`                | _inherit_   | **no default**    | Yes    | Yes    | Raw bytes. The `bytes` limit applies to data fields. |
 /// | `String`               | _inherit_   | **no default**    | Yes    | Yes    | Exactly `&str`, but owned. Prefer `&str`.          |
 /// | IP Address             | _inherit_   | **no default**    | No     | Yes    | [`IpAddr`], [`Ipv4Addr`], [`Ipv6Addr`]             |
 /// | Socket Address         | _inherit_   | **no default**    | No     | Yes    | [`SocketAddr`], [`SocketAddrV4`], [`SocketAddrV6`] |
-/// | [`TempFile`]           | _inherit_   | **no default**    | Yes    | Yes    | Data limits apply. See [`TempFile`].               |
+/// | [`TempFile`]           | _inherit_   | **no default**    | Yes    | Yes    | Data fields use the [`TempFile`] limits.           |
 /// | [`Capped<C>`]          | _inherit_   | **no default**    | Yes    | Yes    | `C` is `&str`, `String`, `&[u8]` or `TempFile`.    |
 /// | [`time::Date`]         | _inherit_   | **no default**    | No     | Yes    | `%F` (`YYYY-MM-DD`). HTML "date" input.            |
 /// | [`time::DateTime`]     | _inherit_   | **no default**    | No     | Yes    | `%FT%R` or `%FT%T` (`YYYY-MM-DDTHH:MM[:SS]`)       |
@@ -208,9 +208,9 @@ use crate::http::uncased::AsUncased;
 /// multipart forms are supported. All url-encoded form fields are preprocessed
 /// as [`ValueField`]s, and their names and values are percent-decoded.
 ///
-/// Multipart fields with neither a Content-Type nor a file name are value
-/// fields if their contents are valid UTF-8. All other multipart fields are
-/// data fields.
+/// Multipart fields with neither a parseable Content-Type nor a file name
+/// are value fields if their contents are valid UTF-8. All other multipart
+/// fields are data fields.
 ///
 /// Data fields are subject to the receiving guard's data limit. For example,
 /// strings use `string`, byte slices use `bytes`, and [`TempFile`] uses `file`
