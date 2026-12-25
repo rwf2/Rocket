@@ -14,6 +14,10 @@ pub use self::cookie::{Cookie, SameSite, Iter};
 /// also tracks modifications (additions and removals) and marks them as
 /// pending.
 ///
+/// Rocket percent-decodes incoming cookie names and values. It ignores
+/// malformed cookies, including those whose names acquire a reserved prefix
+/// such as `__Host-` or `__Secure-` only after decoding.
+///
 /// # Pending
 ///
 /// Changes to a `CookieJar` are _not_ visible via the normal [`get()`] and

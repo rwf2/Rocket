@@ -123,3 +123,59 @@ fn test_headers_are_parsed_lazily() {
     assert_eq!(req.accept(), None);
     assert_eq!(req.content_type(), Some(&ContentType::Plain));
 }
+
+#[test]
+fn test_cookies_from_hyp() {
+    let client = Client::debug_with(vec![]).unwrap();
+    let cookies = |headers: &[&str]| {
+        let mut hyper = hyper::Request::get("/").body(()).unwrap();
+        for header in headers {
+            let value = hyper::HeaderValue::from_bytes(header.as_bytes()).unwrap();
+            hyper.headers_mut().append("Cookie", value);
+        }
+
+        let (parts, _) = hyper.into_parts();
+        let req = Request::from_hyp(client.rocket(), &parts, None).unwrap();
+        let mut cookies: Vec<_> = req.cookies().iter()
+            .map(|c| format!("{}={}", c.name(), c.value()))
+            .collect();
+
+        cookies.sort();
+        cookies.join(";")
+    };
+
+    assert_eq!(cookies(&["a=b"]), "a=b");
+    assert_eq!(cookies(&["a=b; c=d", "e=f"]), "a=b;c=d;e=f");
+    assert_eq!(cookies(&[" a=b ;\tc=d\t;; ;e=f;"]), "a=b;c=d;e=f");
+    assert_eq!(cookies(&["a%20b=c%20d; e=%3B"]), "a b=c d;e=;");
+
+    // A cookie that fails to parse doesn't affect the others.
+    assert_eq!(cookies(&["a=b; nope; =c; d=e"]), "a=b;d=e");
+    assert_eq!(cookies(&["a=%ff; b=c"]), "b=c");
+
+    let cookies = |header: &str| cookies(&[header]);
+
+    // A name with a prefix in the header is kept. The rest is still decoded.
+    assert_eq!(cookies("__Host-id=1"), "__Host-id=1");
+    assert_eq!(cookies("__Secure-a%20b=1; plain=2"), "__Secure-a b=1;plain=2");
+    assert_eq!(cookies("  __host-id=1"), "__host-id=1");
+    assert_eq!(cookies("__Host-Http-id=1; __Http-id=2"), "__Host-Http-id=1;__Http-id=2");
+
+    // A name with a prefix only once decoded is ignored: a browser doesn't
+    // decode names and so never checked the prefix.
+    assert_eq!(cookies("%5F%5FHost-id=bad"), "");
+    assert_eq!(cookies("__Host%2Did=bad"), "");
+    assert_eq!(cookies("_%5fSecure-id=bad; ok=1"), "ok=1");
+    assert_eq!(cookies("ok=1; %5F_hOsT-id=bad; also=2"), "also=2;ok=1");
+    assert_eq!(cookies("__Host-%48ttp-id=bad"), "");
+    assert_eq!(cookies("__Host-id=good; %5F%5FHost-id=bad"), "__Host-id=good");
+    assert_eq!(cookies("%5F%5FHost-id=bad; __Host-id=good"), "__Host-id=good");
+
+    // A non-breaking space must not be trimmed to reveal a prefix.
+    assert_eq!(cookies("\u{a0}__Host-id=bad; ok=1"), "ok=1;\u{a0}__Host-id=bad");
+
+    // All other names are decoded as always.
+    assert_eq!(cookies("a%20b=c%20d; %5Fx=1; e=__Host-f"), "_x=1;a b=c d;e=__Host-f");
+    assert_eq!(cookies("%5F%5FHos=1; x%5F%5FHost-y=2"), "__Hos=1;x__Host-y=2");
+    assert_eq!(cookies("__Hostess=1; __Secure=2"), "__Hostess=1;__Secure=2");
+}

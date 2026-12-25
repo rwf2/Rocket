@@ -1054,10 +1054,8 @@ impl<'r> Request<'r> {
                 Err(_) => continue
             };
 
-            for cookie_str in raw_str.split(';').map(|s| s.trim()) {
-                if let Ok(cookie) = Cookie::parse_encoded(cookie_str) {
-                    request.state.cookies.add_original(cookie.into_owned());
-                }
+            for cookie in Cookie::split_parse_encoded(raw_str).flatten() {
+                request.state.cookies.add_original(cookie.into_owned());
             }
         }
 

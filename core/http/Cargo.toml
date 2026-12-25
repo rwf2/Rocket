@@ -46,7 +46,7 @@ pear = "0.3.0"
 pin-project-lite = "0.2"
 memchr = "2"
 stable-pattern = "0.1"
-cookie = { version = "0.18", features = ["percent-encode"] }
+cookie = { version = "0.18.4", features = ["percent-encode"] }
 state = "0.6"
 futures = { version = "0.3", default-features = false }
 
