@@ -1,3 +1,189 @@
+# Version 0.5.5 (unreleased)
+
+## [`rocket`](https://api.rocket.rs/v0.5/rocket/) `0.5.5`
+
+### Potentially Breaking Changes
+
+  * **A new [`data-form-buffer`] limit restricts the amount of data Rocket
+    buffers for multipart forms.**
+
+    Rocket streams multipart fields with a file name or a valid
+    `Content-Type` as _data_. It buffers all other fields in memory to
+    determine whether they contain _text_ (valid UTF-8) or binary data.
+
+    Previously, a single limit, `data-form`, determined both how large a
+    multipart form could be and how much of it Rocket could buffer.
+    Rocket now applies two limits to each multipart form.
+
+    - `data-form` (2MiB by default) limits the size of the entire form,
+      including both streamed and buffered fields.
+    - `data-form-buffer` (8MiB by default) limits the combined size of
+      buffered field values, field names, and file names.
+
+    For instance, with `data-form = "12MiB"`, Rocket previously accepted
+    a 10MiB text field. With the default `data-form-buffer` limit of 8MiB,
+    however, the same field still fits within `data-form` but now exceeds
+    `data-form-buffer`. As a result, Rocket rejects the form. To restore
+    the previous behavior, set `data-form-buffer = "12MiB"` as well.
+
+### Security Updates
+
+  * Rocket now uses Hyper's default HTTP/2 limits of 200 concurrent streams
+    per connection and 16KiB of headers per request.
+
+    Previously, a client could open any number of streams on a single
+    connection, each with up to 16MiB of headers. The 16KiB limit applies to
+    the entire set of headers after decompression. Requests with large
+    `Authorization` headers, for instance, may now be rejected.
+
+  * Rocket now allows 15 seconds to read the headers of an HTTP/1 request.
+    This includes the time spent waiting for the next request on the same
+    connection. Previously, Rocket waited indefinitely.
+
+    Connection timeouts reported by Hyper are now logged at the `debug` level.
+
+  * `MsgPack<T>` and `msgpack::from_slice()` now limit the nesting depth of
+    arrays and maps to 192. Previously, deserializing deeply nested MessagePack
+    data could overflow the stack, even if the nested field was ignored.
+
+    Note that Rocket checks the nesting depth before deserializing the
+    value. This extra pass can slow down deserialization, particularly of
+    large arrays of integers.
+
+  * Fixed a bug in [`Redirect`] and `FileServer` that could inadvertently
+    redirect a client to another host.
+
+    Previously, a redirect to an `Origin` with the path `//foo/bar` resulted
+    in a `Location: //foo/bar` header. To a browser, however, `//foo/bar`
+    means `/bar` on the host `foo`.
+
+    Converting such an `Origin` to a [`Reference`] now yields `/.//foo/bar`,
+    which the browser resolves to `//foo/bar` on the original host. Invalid
+    characters in local redirects are now percent-encoded.
+
+    Additionally, a `FileServer` with `Options::NormalizeDirs` enabled no
+    longer panics when appending a trailing slash to a path containing
+    characters such as `{` and `}`.
+
+  * `cookie` was updated to `0.18.4`, fixing a bug in the handling of
+    cookie prefixes such as `__Host-` and `__Secure-`.
+
+    For instance, a browser will only send a cookie named `__Host-id` to
+    the host that set it. Browsers do not percent-decode cookie names and
+    thus impose no such restriction on a cookie named `%5F%5FHost-id`.
+
+    Previously, Rocket decoded both names to `__Host-id`. As a result,
+    `cookies.get("__Host-id")` could return a cookie set by another host.
+    Rocket now ignores cookies whose names have a reserved prefix only
+    after percent-decoding.
+
+  * The [`Certificate`] request guard and `Name::is_empty()` now correctly
+    detect an empty subject in a client certificate. In this case, the
+    guard requires exactly one Subject Alternative Name extension. The
+    extension must be marked critical and contain at least one name.
+
+  * Parsing an `Accept` header and determining the preferred media type now
+    take linear time. Previously, Rocket copied the entire header once for
+    each media type it contained.
+
+  * Rocket now parses `Accept` and `Content-Type` headers only as needed.
+    Previously, if the first `Accept` header was malformed, Rocket would
+    attempt to parse it again for every subsequent `Accept` header.
+
+  * Fixed an infinite loop when parsing a form or query string with a field
+    name beginning with `=`, as in `%3D=1`.
+
+  * Fixed a panic in the [`FlashMessage`] request guard when parsing a
+    malformed flash cookie. The guard now fails with a `400 Bad Request`.
+
+  * Fixed undefined behavior when parsing a `Host` header containing invalid
+    UTF-8.
+
+  * Fixed a data race in `SharedStack::push()` that could occur when
+    `local_cache!` was invoked concurrently for the same request.
+
+  * Fixed a use-after-free when dropping a `LocalResponse` whose body
+    borrowed from the request.
+
+### Fixes and Improvements
+
+  * Fixed three bugs in [`TempFile`] that could result in data loss.
+
+    - `move_copy_to()` on a file buffered in memory deleted the file it had
+      just written.
+    - Moving a file to its own path via `move_copy_to()` deleted the file.
+    - Copying a file to its own path via `copy_to()` truncated the file.
+
+    In all three cases, the call returned `Ok`.
+
+  * All built-in [`FromForm`] implementations now handle errors involving
+    the entire form. Previously, a truncated multipart form that failed to
+    parse as a `Form<T>` could parse successfully as a `Form<Strict<T>>`.
+
+  * Fixed a bug where a [`Contextual`] form could have a `value` of `Some`
+    even though the form failed to parse.
+
+    For instance, consider a form with a required `quantity` field and an
+    optional `note` field. Previously, if the form was cut short while
+    reading `note`, the resulting `value` was the same as if `note` had
+    never been submitted.
+
+    In this case, `value` is now `None`. As before, the submitted
+    `quantity` and the error are available via `context`.
+
+  * A `Form<TempFile>` now fails with a `413 Payload Too Large` instead of
+    a `400 Bad Request` if the form is cut short while reading the file.
+
+  * `Limits::find()` now finds the same limits as `Limits::get()`. For
+    instance, given limits for `file` and `file/PNG`, `find(["file", "png"])`
+    previously returned the `file` limit. It now returns the `file/PNG` limit,
+    just like `get("file/png")`.
+
+  * Response fairings, including [`Shield`], now run when Rocket fails to
+    parse a request's method or URI. Cookies set by the `400` catcher are
+    now sent, and responses to `HEAD` requests no longer include a body.
+
+    Note that in this case, Rocket calls `on_response` without having
+    called `on_request`.
+
+  * Rocket now handles HTTP/1.1 connection upgrades as documented.
+
+    RFC 9110 requires a client that sends an `Upgrade` header to also
+    include `upgrade` in its `Connection` header. Previously, Rocket checked
+    only the `Upgrade` header. Rocket now checks that the client sent both.
+
+    Note that a request fairing can still prevent an upgrade or select
+    among the protocols requested by the client. It can no longer, however,
+    supply a missing `Connection: Upgrade` header on the client's behalf.
+
+    Rocket now also ignores `Upgrade` headers in HTTP/1.0 requests, as
+    required by the same RFC.
+
+    Previously, a `101 Switching Protocols` response could include the
+    `Content-Length` of the response Rocket would have sent without the
+    upgrade. A `101` response, however, has no body. Any data following the
+    headers belongs to the new protocol. Rocket now removes the body and
+    any `Content-Length` and `Transfer-Encoding` headers before sending the
+    `101` response.
+
+  * Attaching a [singleton fairing][Singleton fairings] via an `Arc` now has
+    the same effect as attaching it directly. In particular, attaching an
+    `Arc<Shield>` now replaces the default `Shield`. Previously, both ran.
+
+  * When several instances of Rocket share a `Shield`, each now enables HSTS
+    according to its own TLS configuration and profile. Previously, the first
+    instance to launch determined whether HSTS was automatically enabled for
+    all of them.
+
+  * `Body::size()` now returns `Some(0)` if the reader is positioned past
+    the end of the body. Previously, computing the size could panic or
+    result in an incorrect `Content-Length`.
+
+  * [`uri!`] no longer panics when appending the query or fragment of a
+    `Reference` parsed at run time.
+
+[`data-form-buffer`]: https://rocket.rs/v0.5/guide/requests/#multipart
+
 # Version 0.5.4 (Nov 19, 2026)
 
 This release contains the following crate updates:
