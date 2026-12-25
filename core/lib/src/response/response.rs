@@ -454,35 +454,38 @@ impl<'r> Builder<'r> {
 /// [`Responder`](crate::response::Responder).
 ///
 /// See [`Builder`] for docs on how a `Response` is typically created and the
-/// [module docs](crate::response) for notes on composing responses
+/// [module docs](crate::response) for notes on composing responses.
 ///
 /// ## Upgrading
 ///
-/// A response may optionally register [`IoHandler`]s for upgraded requests via
+/// A response can register [`IoHandler`]s for one or more protocols via
 /// [`Response::add_upgrade()`] or the corresponding builder method
-/// [`Builder::upgrade()`]. If the incoming request 1) requests an upgrade via a
-/// `Connection: Upgrade` header _and_ 2) includes a protocol in its `Upgrade`
-/// header that is registered by the returned `Response`, the connection will be
-/// upgraded. An upgrade response is sent to the client, and the registered
-/// `IoHandler` for the client's preferred protocol is invoked with an
-/// [`IoStream`](crate::data::IoStream) representing a raw byte stream to the
-/// client. Note that protocol names are treated case-insensitively during
-/// matching.
+/// [`Builder::upgrade()`]. If an HTTP/1.1 client requests an upgrade by
+/// including `upgrade` in its `Connection` header, Rocket selects the first
+/// protocol in the client's `Upgrade` header for which the response has
+/// registered a handler. Protocol names are compared case-insensitively.
 ///
-/// If a connection is upgraded, Rocket automatically set the following in the
-/// upgrade response:
-///   * The response status to `101 Switching Protocols`.
-///   * The `Connection: Upgrade` header.
-///   * The `Upgrade` header's value to the selected protocol.
+/// A request fairing can change the order of the protocols in `Upgrade` or
+/// remove a protocol altogether. It cannot, however, request an upgrade on
+/// the client's behalf or select a protocol the client didn't request.
 ///
-/// As such, a response **should never** set a `101` status nor the `Connection`
-/// or `Upgrade` headers: Rocket handles this automatically. Instead, it should
-/// set a status and headers to use in case the connection is not upgraded,
-/// either due to an error or because the client did not request an upgrade.
+/// If no protocol is selected, Rocket sends the response as usual. If a
+/// protocol _is_ selected, Rocket makes the following changes to the
+/// response automatically.
 ///
-/// If a connection _is not_ upgraded due to an error, even though there was a
-/// matching, registered protocol, the `IoHandler` is not invoked, and the
-/// original response is sent to the client without alteration.
+///   * The status is set to `101 Switching Protocols`.
+///   * The `Connection` header is set to `Upgrade`.
+///   * The `Upgrade` header is set to the selected protocol.
+///   * The body and any `Content-Length` and `Transfer-Encoding` headers are
+///     removed.
+///
+/// Once the connection is upgraded, Rocket calls the registered `IoHandler`
+/// with an [`IoStream`](crate::data::IoStream) representing a raw byte
+/// stream to the client.
+///
+/// As such, a response **should never** set a `101` status or the `Connection`
+/// or `Upgrade` headers itself. Simply construct the response you'd like to
+/// send if the connection isn't upgraded.
 #[derive(Default)]
 pub struct Response<'r> {
     status: Option<Status>,
@@ -797,23 +800,39 @@ impl<'r> Response<'r> {
         &self.body
     }
 
-    /// Returns `Ok(Some(_))` if `self` contains a suitable handler for any of
-    /// the comma-separated protocols any of the strings in `I`. Returns
-    /// `Ok(None)` if `self` doesn't support any kind of upgrade. Returns
-    /// `Err(_)` if `protocols` is non-empty but no match was found in `self`.
-    pub(crate) fn take_upgrade<I: Iterator<Item = &'r str>>(
+    /// Take the first handler for a protocol requested by the client.
+    /// Return an error if protocols were offered on both sides but none matched.
+    pub(crate) fn take_upgrade<'a, I: Iterator<Item = &'a str>>(
         &mut self,
-        protocols: I
+        headers: &HeaderMap<'_>,
+        original: impl Fn(&str) -> I,
     ) -> Result<Option<(Uncased<'r>, Pin<Box<dyn IoHandler + 'r>>)>, ()> {
+        fn tokens(value: &str) -> impl Iterator<Item = &str> {
+            value.split(',').map(|v| v.trim_matches([' ', '\t']))
+        }
+
         if self.upgrade.is_empty() {
             return Ok(None);
         }
 
-        let mut protocols = protocols.peekable();
+        // RFC 9110 §7.8 requires the upgrade option in Connection. A fairing
+        // can prevent an upgrade but can't request one on the client's behalf.
+        let client_sent = |name: &str, token: &str| {
+            original(name).flat_map(tokens).any(|v| v.eq_ignore_ascii_case(token))
+        };
+
+        let upgrade = headers.get("Connection").flat_map(tokens)
+            .any(|v| v.eq_ignore_ascii_case("upgrade"));
+
+        if !upgrade || !client_sent("Connection", "upgrade") {
+            return Ok(None);
+        }
+
+        let mut protocols = headers.get("Upgrade").peekable();
         let have_protocols = protocols.peek().is_some();
-        let found = protocols
-            .flat_map(|v| v.split(',').map(str::trim))
-            .find_map(|p| self.upgrade.remove_entry(p.as_uncased()));
+        let found = protocols.flat_map(tokens)
+            .filter_map(|p| self.upgrade.remove_entry(p.as_uncased()))
+            .find(|(p, _)| client_sent("Upgrade", p.as_str()));
 
         match found {
             Some(handler) => Ok(Some(handler)),

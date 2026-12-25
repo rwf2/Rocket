@@ -9,11 +9,11 @@ use crate::http::hyper::upgrade::Upgraded;
 
 /// A bidirectional, raw stream to the client.
 ///
-/// An instance of `IoStream` is passed to an [`IoHandler`] in response to a
-/// successful upgrade request initiated by responders via
+/// A responder can register an [`IoHandler`] for a given protocol via
 /// [`Response::add_upgrade()`] or the equivalent builder method
-/// [`Builder::upgrade()`]. For details on upgrade connections, see
-/// [`Response`#upgrading].
+/// [`Builder::upgrade()`]. If Rocket grants the client's request to upgrade
+/// to that protocol, it passes an `IoStream` to the registered handler. See
+/// [`Response`#upgrading] for details.
 ///
 /// An `IoStream` is guaranteed to be [`AsyncRead`], [`AsyncWrite`], and
 /// `Unpin`. Bytes written to the stream are sent directly to the client. Bytes

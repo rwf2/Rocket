@@ -85,7 +85,7 @@ async fn hyper_service_fn(
     rocket: Arc<Rocket<Orbit>>,
     conn: ConnectionMeta,
     upgraded: Arc<AtomicBool>,
-    mut hyp_req: hyper::Request<hyper::Body>,
+    hyp_req: hyper::Request<hyper::Body>,
 ) -> Result<hyper::Response<HttpBody>, io::Error> {
     // This future must return a hyper::Response, but the response body might
     // borrow from the request. Instead, write the body in another future that
@@ -97,30 +97,36 @@ async fn hyper_service_fn(
     debug!("received request: {:#?}", hyp_req);
 
     tokio::spawn(async move {
-        // We move the request next, so get the upgrade future now.
-        let pending_upgrade = hyper::upgrade::on(&mut hyp_req);
+        let (mut h_parts, mut h_body) = hyp_req.into_parts();
+        let upgrade = h_parts.extensions.remove::<hyper::upgrade::OnUpgrade>()
+            .filter(|_| version == hyper::Version::HTTP_11);
 
-        // Convert a Hyper request into a Rocket request.
-        let (h_parts, mut h_body) = hyp_req.into_parts();
         match Request::from_hyp(&rocket, &h_parts, Some(conn)) {
             Ok(mut req) => {
                 // Convert into Rocket `Data`, dispatch request, write response.
                 let mut data = Data::from(&mut h_body);
                 let token = rocket.preprocess_request(&mut req, &mut data).await;
                 let mut response = rocket.dispatch(token, &req, data).await;
-                let upgrade = response.take_upgrade(req.headers().get("upgrade"));
-                if let Ok(Some((proto, handler))) = upgrade {
-                    rocket.handle_upgrade(
-                        response, proto, handler, pending_upgrade, upgraded, tx, version
-                    ).await;
-                } else {
-                    if upgrade.is_err() {
-                        warn_!("Request wants upgrade but no I/O handler matched.");
-                        info_!("Request is not being upgraded.");
-                    }
+                if let Some(pending) = upgrade {
+                    // A request fairing may have changed the upgrade headers.
+                    let original = |name: &str| h_parts.headers.get_all(name).iter()
+                        .filter_map(|v| std::str::from_utf8(v.as_bytes()).ok());
 
-                    rocket.send_response(response, tx, version).await;
+                    match response.take_upgrade(req.headers(), original) {
+                        Ok(Some((proto, handler))) => {
+                            return rocket.handle_upgrade(
+                                response, proto, handler, pending, upgraded, tx, version
+                            ).await;
+                        }
+                        Err(()) => {
+                            warn_!("Request wants upgrade but no I/O handler matched.");
+                            info_!("Request is not being upgraded.");
+                        }
+                        Ok(None) => { }
+                    }
                 }
+
+                rocket.send_response(response, tx, version).await;
             },
             Err(e) => {
                 warn!("Bad incoming HTTP request.");
@@ -246,6 +252,10 @@ impl Rocket<Orbit> {
         version: hyper::Version,
     ) {
         info_!("Upgrading connection to {}.", Paint::white(&proto).bold());
+        // A 101 has no body. What follows the headers is the new protocol.
+        response.remove_header("Content-Length");
+        response.remove_header("Transfer-Encoding");
+        *response.body_mut() = crate::response::Body::unsized_none();
         response.set_status(Status::SwitchingProtocols);
         response.set_raw_header("Connection", "Upgrade");
         response.set_raw_header("Upgrade", proto.clone().into_cow());
