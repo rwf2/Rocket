@@ -213,6 +213,7 @@ pub struct FromFieldContext<'v, T: FromFormField<'v>> {
     field_value: Option<&'v str>,
     opts: Options,
     value: Option<Result<'v, T>>,
+    errors: Errors<'v>,
     pushes: usize
 }
 
@@ -245,6 +246,7 @@ impl<'v, T: FromFormField<'v>> FromForm<'v> for T {
             field_name: None,
             field_value: None,
             value: None,
+            errors: Errors::new(),
             pushes: 0,
         }
     }
@@ -262,11 +264,20 @@ impl<'v, T: FromFormField<'v>> FromForm<'v> for T {
         }
     }
 
+    fn push_error(ctxt: &mut Self::Context, error: Error<'v>) {
+        ctxt.errors.push(error);
+    }
+
     fn finalize(ctxt: Self::Context) -> Result<'v, Self> {
+        // An external error explains why the field never arrived, if it didn't.
+        let external = ctxt.errors;
         let mut errors = match ctxt.value {
-            Some(Ok(val)) if !ctxt.opts.strict || ctxt.pushes <= 1 => return Ok(val),
+            Some(Ok(val)) if !ctxt.opts.strict || ctxt.pushes <= 1 => {
+                return if external.is_empty() { Ok(val) } else { Err(external) };
+            }
             Some(Ok(_)) => Errors::from(ErrorKind::Duplicate),
             Some(Err(errors)) => errors,
+            None if !external.is_empty() => return Err(external),
             None if !ctxt.opts.strict => match <T as FromFormField>::default() {
                 Some(default) => return Ok(default),
                 None => Errors::from(ErrorKind::Missing)
@@ -282,6 +293,8 @@ impl<'v, T: FromFormField<'v>> FromForm<'v> for T {
             errors.set_value(value);
         }
 
+        // The field's errors, which now have its name and value, come first.
+        errors.extend(external);
         Err(errors)
     }
 }

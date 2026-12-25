@@ -108,6 +108,11 @@ impl<'v, T: FromForm<'v>> FromForm<'v> for Strict<T> {
     }
 
     #[inline(always)]
+    fn push_error(ctxt: &mut Self::Context, error: Error<'v>) {
+        T::push_error(ctxt, error)
+    }
+
+    #[inline(always)]
     fn finalize(this: Self::Context) -> Result<'v, Self> {
         T::finalize(this).map(Self)
     }

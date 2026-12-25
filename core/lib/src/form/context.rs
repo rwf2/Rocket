@@ -43,7 +43,11 @@ use crate::http::Status;
 /// [forms guide]: https://rocket.rs/v0.5/guide/requests/#context
 #[derive(Debug)]
 pub struct Contextual<'v, T> {
-    /// The value, if it was successfully parsed, or `None` otherwise.
+    /// The parsed value, or `None` if `T` failed to parse or validate.
+    ///
+    /// If the form itself is too large, incomplete, or malformed, the value
+    /// is `None` even if all of the fields required by `T` were received
+    /// and parsed successfully.
     pub value: Option<T>,
     /// The context with all submitted fields and associated values and errors.
     pub context: Context<'v>,
@@ -385,6 +389,8 @@ impl<'v, T: FromForm<'v>> FromForm<'v> for Contextual<'v, T> {
 
     fn finalize((val_ctxt, mut context): Self::Context) -> Result<'v, Self> {
         let value = match T::finalize(val_ctxt) {
+            // An external error means that fields may be missing.
+            Ok(_) if context.errors().next().is_some() => None,
             Ok(value) => Some(value),
             Err(errors) => {
                 context.push_errors(errors);

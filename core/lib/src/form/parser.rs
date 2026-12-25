@@ -200,7 +200,10 @@ impl<'r, 'i> MultipartParser<'r, 'i> {
 
             let bytes = match field.bytes().await {
                 Ok(bytes) => bytes,
-                Err(e) => return Some(Err(e.into())),
+                Err(e) => {
+                    self.done = true;
+                    return Some(Err(e.into()));
+                }
             };
 
             match std::str::from_utf8(&bytes) {

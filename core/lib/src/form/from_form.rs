@@ -388,6 +388,7 @@ use crate::http::uncased::AsUncased;
 /// This implementation is complete except for the following details:
 ///
 ///   * handling both `push_data` and `push_value`
+///   * recording errors passed to [`push_error()`](FromForm::push_error())
 ///   * checking for duplicate pushes when parsing is `strict`
 ///   * tracking the field's name and value to generate a complete [`Error`]
 ///
@@ -420,6 +421,10 @@ use crate::http::uncased::AsUncased;
 ///     }
 ///
 ///     async fn push_data(ctxt: &mut Self::Context, field: DataField<'r, '_>) {
+///         todo!()
+///     }
+///
+///     fn push_error(ctxt: &mut Self::Context, error: form::Error<'r>) {
 ///         todo!()
 ///     }
 ///
@@ -500,6 +505,11 @@ use crate::http::uncased::AsUncased;
 ///         }
 ///     }
 ///
+///     // The form itself may be incomplete even if we received both fields.
+///     fn push_error(ctxt: &mut Self::Context, error: Error<'v>) {
+///         ctxt.errors.push(error);
+///     }
+///
 ///     // Finally, we finalize `A` and `B`. If both returned `Ok` and we
 ///     // encountered no errors during the push phase, we return our pair. If
 ///     // there were errors, we return them. If `A` and/or `B` failed, we
@@ -553,7 +563,12 @@ pub trait FromForm<'r>: Send + Sized {
 
     /// Processes the external form or field error `_error`.
     ///
-    /// The default implementation does nothing, which is always correct.
+    /// External errors include an oversized, incomplete, or malformed form.
+    /// Ignoring such an error can allow a partial form to parse successfully.
+    ///
+    /// The default implementation does nothing. If an implementation forwards
+    /// fields to the `FromForm` implementation of another type, it should
+    /// forward errors as well.
     fn push_error(_ctxt: &mut Self::Context, _error: Error<'r>) { }
 
     /// Finalizes parsing. Returns the parsed value when successful or
@@ -632,6 +647,10 @@ impl<'v, T: FromForm<'v> + 'v> FromForm<'v> for Vec<T> {
 
     async fn push_data(this: &mut Self::Context, field: DataField<'v, '_>) {
         T::push_data(this.context(&field.name), field.shift()).await
+    }
+
+    fn push_error(this: &mut Self::Context, error: Error<'v>) {
+        this.errors.push(error);
     }
 
     fn finalize(mut this: Self::Context) -> Result<'v, Self> {
@@ -795,6 +814,10 @@ impl<'v, K, V> FromForm<'v> for HashMap<K, V>
         ctxt.push_data(field).await;
     }
 
+    fn push_error(ctxt: &mut Self::Context, error: Error<'v>) {
+        ctxt.errors.push(error);
+    }
+
     fn finalize(this: Self::Context) -> Result<'v, Self> {
         this.finalize()
     }
@@ -818,6 +841,10 @@ impl<'v, K, V> FromForm<'v> for BTreeMap<K, V>
         ctxt.push_data(field).await;
     }
 
+    fn push_error(ctxt: &mut Self::Context, error: Error<'v>) {
+        ctxt.errors.push(error);
+    }
+
     fn finalize(this: Self::Context) -> Result<'v, Self> {
         this.finalize()
     }
@@ -839,6 +866,10 @@ impl<'v, T: FromForm<'v>> FromForm<'v> for Option<T> {
         T::push_data(ctxt, field).await
     }
 
+    fn push_error(ctxt: &mut Self::Context, error: Error<'v>) {
+        T::push_error(ctxt, error)
+    }
+
     fn finalize(this: Self::Context) -> Result<'v, Self> {
         Ok(T::finalize(this).ok())
     }
@@ -858,6 +889,10 @@ impl<'v, T: FromForm<'v>> FromForm<'v> for Result<'v, T> {
 
     async fn push_data(ctxt: &mut Self::Context, field: DataField<'v, '_>) {
         T::push_data(ctxt, field).await
+    }
+
+    fn push_error(ctxt: &mut Self::Context, error: Error<'v>) {
+        T::push_error(ctxt, error)
     }
 
     fn finalize(this: Self::Context) -> Result<'v, Self> {
@@ -915,6 +950,10 @@ impl<'v, A: FromForm<'v>, B: FromForm<'v>> FromForm<'v> for (A, B) {
         }
     }
 
+    fn push_error(ctxt: &mut Self::Context, error: Error<'v>) {
+        ctxt.errors.push(error);
+    }
+
     fn finalize(mut ctxt: Self::Context) -> Result<'v, Self> {
         match (A::finalize(ctxt.left), B::finalize(ctxt.right)) {
             (Ok(key), Ok(val)) if ctxt.errors.is_empty() => Ok((key, val)),
@@ -942,6 +981,10 @@ impl<'v, T: FromForm<'v> + Sync> FromForm<'v> for Arc<T> {
 
     async fn push_data(ctxt: &mut Self::Context, field: DataField<'v, '_>) {
         T::push_data(ctxt, field).await
+    }
+
+    fn push_error(ctxt: &mut Self::Context, error: Error<'v>) {
+        T::push_error(ctxt, error)
     }
 
     fn finalize(this: Self::Context) -> Result<'v, Self> {
@@ -977,6 +1020,10 @@ macro_rules! impl_via_proxy {
 
                 async fn push_data(ctxt: &mut Self::Context, field: DataField<'v, '_>) {
                     <proxy::$T<$($G),*>>::push_data(ctxt, field).await
+                }
+
+                fn push_error(ctxt: &mut Self::Context, error: Error<'v>) {
+                    <proxy::$T<$($G),*>>::push_error(ctxt, error)
                 }
 
                 fn finalize(this: Self::Context) -> Result<'v, Self> {
