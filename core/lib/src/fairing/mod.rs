@@ -203,7 +203,8 @@ pub type Result<T = Rocket<Build>, E = Rocket<Build>> = std::result::Result<T, E
 /// attached instance of a singleton will be preserved at ignite-time. That is,
 /// an attached singleton instance will replace any previously attached
 /// instance. The [`Shield`](crate::shield::Shield) fairing is an example of a
-/// singleton fairing.
+/// singleton fairing. Attaching a singleton via an `Arc` has the same effect as
+/// attaching it directly.
 ///
 /// # Implementing
 ///
@@ -531,6 +532,17 @@ pub trait Fairing: Send + Sync + Any + 'static {
     ///
     /// The default implementation of this method does nothing.
     async fn on_shutdown(&self, _rocket: &Rocket<Orbit>) { }
+
+    // An `Arc<F>` delegates to `F`, even when `F` is a trait object. The
+    // private token keeps this method internal to Rocket.
+    #[doc(hidden)]
+    fn __rocket_singleton_id(&self, _: private::Token) -> std::any::TypeId {
+        std::any::TypeId::of::<Self>()
+    }
+}
+
+mod private {
+    pub struct Token;
 }
 
 #[crate::async_trait]
@@ -563,5 +575,9 @@ impl<T: Fairing + ?Sized> Fairing for std::sync::Arc<T> {
     #[inline]
     async fn on_shutdown(&self, rocket: &Rocket<Orbit>) {
         (self as &T).on_shutdown(rocket).await
+    }
+
+    fn __rocket_singleton_id(&self, token: private::Token) -> std::any::TypeId {
+        (self as &T).__rocket_singleton_id(token)
     }
 }

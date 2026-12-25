@@ -80,3 +80,52 @@ async fn recursive_singleton_bad() {
 
     assert_err(result.unwrap_err());
 }
+
+// A singleton in an `Arc` is the same singleton: only the last one is kept.
+#[rocket::async_test]
+async fn shared_singleton() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Counter(Arc<AtomicUsize>, usize);
+
+    #[rocket::async_trait]
+    impl Fairing for Counter {
+        fn info(&self) -> Info {
+            Info { name: "Counter", kind: Kind::Ignite | Kind::Singleton }
+        }
+
+        async fn on_ignite(&self, rocket: Rocket<Build>) -> fairing::Result {
+            self.0.fetch_add(self.1, Ordering::SeqCst);
+            Ok(rocket)
+        }
+    }
+
+    struct Other;
+
+    impl Fairing for Other {
+        fn info(&self) -> Info {
+            Info { name: "Other", kind: Kind::Singleton }
+        }
+    }
+
+    let count = Arc::new(AtomicUsize::new(0));
+    let rocket = || rocket::custom(Config::debug_default());
+    let counter = |n| Counter(count.clone(), n);
+    let shared = |n| -> Arc<dyn Fairing> { Arc::new(counter(n)) };
+    for (rocket, expected) in [
+        (rocket().attach(counter(1)).attach(counter(10)), 10),
+        (rocket().attach(counter(1)).attach(Arc::new(counter(10))), 10),
+        (rocket().attach(Arc::new(counter(1))).attach(counter(10)), 10),
+        (rocket().attach(counter(1)).attach(shared(10)), 10),
+        (rocket().attach(shared(1)).attach(Arc::new(counter(10))), 10),
+        (rocket().attach(shared(1)).attach(shared(10)), 10),
+        // A singleton of another type, shared or not, is another singleton.
+        (rocket().attach(counter(1)).attach(Arc::new(Other)), 1),
+        (rocket().attach(Arc::new(Other)).attach(shared(1)), 1),
+    ] {
+        count.store(0, Ordering::SeqCst);
+        rocket.ignite().await.unwrap();
+        assert_eq!(count.load(Ordering::SeqCst), expected);
+    }
+}

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::{Rocket, Request, Response, Data, Build, Orbit};
-use crate::fairing::{Fairing, Info, Kind};
+use crate::fairing::{Fairing, Info, Kind, private::Token};
 use crate::log::PaintExt;
 
 use yansi::Paint;
@@ -51,9 +51,10 @@ impl Fairings {
     }
 
     pub fn add(&mut self, fairing: Box<dyn Fairing>) {
-        let this = &fairing;
-        let this_info = this.info();
+        let this_info = fairing.info();
         if this_info.kind.is(Kind::Singleton) {
+            let this = fairing.__rocket_singleton_id(Token);
+
             // If we already ran a duplicate on ignite, then fail immediately.
             // There is no way to uphold the "only run last singleton" promise.
             //
@@ -64,7 +65,9 @@ impl Fairings {
             //   4. A executes on_ignite.
             //   5. B executes on_ignite, attaches another A.
             //   6. --- (A would run if not for this code)
-            let ignite_dup = iter!(self.ignite).position(|f| f.type_id() == this.type_id());
+            let ignite_dup = iter!(self.ignite)
+                .position(|f| f.__rocket_singleton_id(Token) == this);
+
             if let Some(dup_ignite_index) = ignite_dup {
                 if dup_ignite_index < self.num_ignited {
                     self.failures.push(this_info);
@@ -81,7 +84,7 @@ impl Fairings {
 
             // Collect all of the active duplicates.
             let mut dups: Vec<usize> = iter!(self, self.active())
-                .filter(|(_, f)| f.type_id() == this.type_id())
+                .filter(|(_, f)| f.__rocket_singleton_id(Token) == this)
                 .map(|(i, _)| i)
                 .collect();
 
