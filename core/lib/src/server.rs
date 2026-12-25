@@ -12,10 +12,10 @@ use tokio_stream::wrappers::ReceiverStream;
 use futures::stream::StreamExt;
 use futures::future::{FutureExt, Future, BoxFuture};
 use http_body_util::{Either, Empty, StreamBody};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 
 #[cfg(feature = "http2")]
-use hyper_util::rt::{TokioExecutor, TokioTimer};
+use hyper_util::rt::TokioExecutor;
 #[cfg(feature = "http2")]
 use hyper_util::server::conn::auto::Builder;
 #[cfg(not(feature = "http2"))]
@@ -661,9 +661,10 @@ impl Rocket<Orbit> {
         let http1 = &mut builder;
 
         let keep_alive = self.config.keep_alive;
-        http1.keep_alive(keep_alive != 0)
+        http1.timer(TokioTimer::new())
+            .keep_alive(keep_alive != 0)
             .preserve_header_case(true)
-            .header_read_timeout(None);
+            .header_read_timeout(Duration::from_secs(15));
 
         #[cfg(feature = "http2")]
         builder.http2()
@@ -712,6 +713,12 @@ impl Rocket<Orbit> {
 
                 if let Err(e) = result {
                     let e: Box<dyn std::error::Error + Send + Sync> = e.into();
+                    // Expiring an idle keep-alive connection is routine.
+                    if e.downcast_ref::<hyper::Error>().is_some_and(hyper::Error::is_timeout) {
+                        debug!("Connection timed out: {}", e);
+                        return;
+                    }
+
                     warn!("Connection failed: {}", e);
                     let mut source = e.source();
                     while let Some(e) = source {

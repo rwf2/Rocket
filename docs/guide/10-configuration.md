@@ -29,7 +29,7 @@ values:
 | `max_blocking`* | `usize`           | Limit on threads to start for blocking tasks.   | `512`                   |
 | `ident`         | `string`, `false` | If and how to identify via the `Server` header. | `"Rocket"`              |
 | `ip_header`     | `string`, `false` | IP header to inspect to get [client's real IP]. | `"X-Real-IP"`           |
-| `keep_alive`    | `u32`             | Keep-alive timeout seconds; disabled when `0`.  | `5`                     |
+| `keep_alive`    | `u32`             | [Keep-alive](#keep-alive) and HTTP/2 pings.     | `5`                     |
 | `linger`        | `u32`             | Linger time seconds; disabled when `0`.         | `10`                    |
 | `log_level`     | [`LogLevel`]      | Max level to log. (off/normal/debug/critical)   | `normal`/`critical`     |
 | `cli_colors`    | `bool`            | Whether to use colors and emoji when logging.   | `true`                  |
@@ -221,6 +221,25 @@ the parameter may either be a 256-bit base64 or hex string or a slice of 32
 bytes.
 
 [private cookies]: ../requests/#private-cookies
+
+### Keep-Alive
+
+Say a browser requests `/index.html` and subsequently `/style.css`. With
+HTTP/1 _keep-alive_ enabled, the browser can make both requests over the
+same connection.
+
+The `keep_alive` configuration parameter defaults to `5`. For HTTP/1, _any_
+nonzero value enables keep-alive. For HTTP/2, the value specifies how long,
+in seconds, Rocket waits before pinging an idle client. A value of `0`
+disables both HTTP/1 keep-alive and HTTP/2 pings.
+
+### Connection Timeouts
+
+Rocket allows 15 seconds to read an HTTP/1 request's headers.
+When a connection is reused, this _includes_ the time spent waiting for the
+next request. For instance, if the browser in the example above waits 10
+seconds before issuing its second request, it has 5 seconds left to send
+the request's headers.
 
 ### Limits
 

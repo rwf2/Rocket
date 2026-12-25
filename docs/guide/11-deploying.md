@@ -61,13 +61,24 @@ For any deployment, it's important to keep in mind:
 
   3. **Load Balancing**
 
-     Rocket does not yet have robust support for [DDoS mitigation], so a
-     production deployment will require placing Rocket behind a load balancer or
-     reverse proxy that does. If you are deploying your Rocket application to
-     managed environments such as Kubernetes, Heroku, or Google Cloud Run, this
-     will be handled for you automatically. However, if you're deploying to a
-     self-managed environment such as a VPS, we recommend placing Rocket behind
-     a mature reverse proxy such as HAProxy or NGINX.
+     Rocket does not yet have robust support for [DDoS mitigation]. For
+     instance, while Rocket limits the _size_ of a file upload, it places no
+     limit on how _long_ a client can take to upload a file or how many
+     connections a single client can establish.
+
+     As such, we recommend placing Rocket behind a load balancer or reverse
+     proxy such as HAProxy or NGINX. If you're deploying to a managed
+     environment, this may already be done for you. In either case, ensure
+     that the proxy limits the number of concurrent connections as well as
+     the time a client can take to complete a TLS handshake, send a request's
+     headers and body, and read a response.
+
+     What about Rocket's own [connection timeouts]? Depending on the version
+     of `hyper-util` in use, the HTTP/1 header timeout may only take effect
+     once Rocket has determined which version of HTTP the client is using.
+     An HTTP/2 client, in turn, can respond to every keep-alive ping without
+     ever completing a file upload! Ensure that the proxy terminating HTTP/2
+     also times out individual streams.
 
   4. **Service Management**
 
@@ -99,6 +110,7 @@ For any deployment, it's important to keep in mind:
 The following section addresses these concerns and more for common deployment
 scenarios.
 
+[connection timeouts]: ../configuration/#connection-timeouts
 [DDoS mitigation]: @github/issues/1405
 [graceful shutdown]: @api/v0.5/rocket/config/struct.Shutdown.html
 [`Shutdown`]: @api/v0.5/rocket/struct.Shutdown.html

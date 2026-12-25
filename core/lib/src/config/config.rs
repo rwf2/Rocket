@@ -103,7 +103,8 @@ pub struct Config {
     /// [`std::env::temp_dir()`])**
     #[serde(serialize_with = "RelativePathBuf::serialize_relative")]
     pub temp_dir: RelativePathBuf,
-    /// Keep-alive timeout in seconds; disabled when `0`. **(default: `5`)**
+    /// Enables HTTP/1 keep-alive and sets the HTTP/2 ping interval in seconds.
+    /// A value of `0` disables both. **(default: `5`)**
     pub keep_alive: u32,
     /// Linger time in seconds; disabled when `0`. **(default: `10`)**
     ///
