@@ -50,3 +50,76 @@ fn ensure_is_send_sync() {
     fn is_send_sync<T: Send + Sync>() {}
     is_send_sync::<Request<'static>>();
 }
+
+#[test]
+fn test_headers_are_parsed_lazily() {
+    use crate::http::{Accept, ContentType, Header};
+
+    let client = Client::debug_with(vec![]).unwrap();
+
+    // Adding a header resets, but never fills, the cached parsed value.
+    let mut req = client.get("/");
+    req.add_header(Header::new("Accept", "text/html"));
+    req.add_header(Header::new("Accept", "application/json"));
+    req.add_header(Header::new("Content-Type", "text/plain"));
+    req.add_header(Header::new("Content-Type", "application/json"));
+    assert!(req.inner().state.accept.try_get().is_none());
+    assert!(req.inner().state.content_type.try_get().is_none());
+
+    // The first value is still the one that is used.
+    assert_eq!(req.inner().accept(), Some(&Accept::HTML));
+    assert_eq!(req.inner().content_type(), Some(&ContentType::Plain));
+
+    // A header added after a read that found none is seen.
+    let mut req = client.get("/");
+    assert_eq!(req.inner().accept(), None);
+    assert_eq!(req.inner().content_type(), None);
+    req.add_header(Accept::JSON);
+    req.add_header(ContentType::JSON);
+    assert_eq!(req.inner().accept(), Some(&Accept::JSON));
+    assert_eq!(req.inner().content_type(), Some(&ContentType::JSON));
+
+    // A header added after a read doesn't change the first value, which
+    // isn't parsed again.
+    req.add_header(Accept::HTML);
+    req.add_header(ContentType::HTML);
+    assert_eq!(req.inner().state.accept.try_get(), Some(&Some(Accept::JSON)));
+    assert_eq!(req.inner().state.content_type.try_get(), Some(&Some(ContentType::JSON)));
+    assert_eq!(req.inner().accept(), Some(&Accept::JSON));
+    assert_eq!(req.inner().content_type(), Some(&ContentType::JSON));
+
+    // A replaced header is re-read.
+    req.inner_mut().replace_header(Accept::HTML);
+    req.inner_mut().replace_header(ContentType::HTML);
+    assert_eq!(req.inner().accept(), Some(&Accept::HTML));
+    assert_eq!(req.inner().content_type(), Some(&ContentType::HTML));
+
+    // An unparseable first value stays unparseable.
+    let mut req = client.get("/");
+    req.add_header(Header::new("Accept", "a/a,@"));
+    for _ in 0..50 {
+        req.add_header(Header::new("Accept", "x/y"));
+    }
+
+    assert!(req.inner().state.accept.try_get().is_none());
+    assert_eq!(req.inner().accept(), None);
+
+    req.add_header(Header::new("AcCePt", "application/json"));
+    assert_eq!(req.inner().state.accept.try_get(), Some(&None));
+    req.inner_mut().replace_header(Accept::JSON);
+    assert_eq!(req.inner().accept(), Some(&Accept::JSON));
+
+    // The same is true for headers that arrive from the network.
+    let hyper = hyper::Request::get("/")
+        .header("accept", "a/a,@")
+        .header("accept", "x/y")
+        .header("content-type", "text/plain")
+        .body(()).unwrap()
+        .into_parts().0;
+
+    let req = Request::from_hyp(client.rocket(), &hyper, None).unwrap();
+    assert!(req.state.accept.try_get().is_none());
+    assert!(req.state.content_type.try_get().is_none());
+    assert_eq!(req.accept(), None);
+    assert_eq!(req.content_type(), Some(&ContentType::Plain));
+}

@@ -937,12 +937,13 @@ impl<'r> Request<'r> {
 impl<'r> Request<'r> {
     /// Resets the cached value (if any) for the header with name `name`.
     fn bust_header_cache(&mut self, name: &UncasedStr, replace: bool) {
+        let is_first = |name| replace || self.headers.get_one(name).is_none();
         if name == "Content-Type" {
-            if self.content_type().is_none() || replace {
+            if is_first("Content-Type") {
                 self.state.content_type = InitCell::new();
             }
         } else if name == "Accept" {
-            if self.accept().is_none() || replace {
+            if is_first("Accept") {
                 self.state.accept = InitCell::new();
             }
         }
