@@ -168,6 +168,11 @@ pub type Result<T = Rocket<Build>, E = Rocket<Build>> = std::result::Result<T, E
 ///     request. Additionally, Rocket will automatically strip the body for
 ///     `HEAD` requests _after_ response fairings have run.
 ///
+///     If Rocket fails to parse a request's method or URI, it invokes the
+///     `400` catcher without first calling `on_request`. It _does_ call
+///     `on_response`, however, so any request-local state normally set in
+///     `on_request` may be missing.
+///
 ///   * **<a name="shutdown">Shutdown</a> (`on_shutdown`)**
 ///
 ///     A shutdown callback, represented by the [`Fairing::on_shutdown()`]
@@ -507,8 +512,11 @@ pub trait Fairing: Send + Sync + Any + 'static {
     ///
     /// This method is called when a response is ready to be issued to a client
     /// if `Kind::Response` is in the `kind` field of the `Info` structure for
-    /// this fairing. The `&Request` parameter is the request that was routed,
-    /// and the `&mut Response` parameter is the resulting response.
+    /// this fairing. The `&Request` parameter is the incoming request and
+    /// the `&mut Response` parameter is the resulting response.
+    ///
+    /// Note that if Rocket fails to parse the request's method or URI, it
+    /// calls `on_response` without first calling [`on_request`](Self::on_request).
     ///
     /// ## Default Implementation
     ///

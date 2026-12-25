@@ -127,7 +127,7 @@ async fn hyper_service_fn(
                 e.errors.iter().for_each(|e| warn_!("Error: {}.", e));
                 warn_!("Dispatching salvaged request to catcher: {}.", e.request);
 
-                let response = rocket.handle_error(Status::BadRequest, &e.request).await;
+                let response = rocket.bad_request(&e.request).await;
                 rocket.send_response(response, tx, version).await;
             }
         }
@@ -320,7 +320,30 @@ impl Rocket<Orbit> {
         let was_head_request = request.method() == Method::Head;
 
         // Route the request and run the user's handlers.
-        let mut response = self.route_and_process(request, data).await;
+        let response = self.route_and_process(request, data).await;
+        self.finalize_response(request, response, was_head_request).await
+    }
+
+    pub(crate) async fn bad_request<'s, 'r: 's>(
+        &'s self,
+        request: &'r Request<'s>,
+    ) -> Response<'r> {
+        let response = self.handle_error(Status::BadRequest, request).await;
+        self.finalize_response(request, response, request.method() == Method::Head).await
+    }
+
+    async fn finalize_response<'s, 'r: 's>(
+        &'s self,
+        request: &'r Request<'s>,
+        mut response: Response<'r>,
+        was_head_request: bool
+    ) -> Response<'r> {
+        // Set the cookies. Note that error responses will only include cookies
+        // set by the error handler. See `handle_error` for more.
+        let delta_jar = request.cookies().take_delta_jar();
+        for cookie in delta_jar.delta() {
+            response.adjoin_header(cookie);
+        }
 
         // Add a default 'Server' header if it isn't already there.
         // TODO: If removing Hyper, write out `Date` header too.
@@ -351,7 +374,7 @@ impl Rocket<Orbit> {
         request: &'r Request<'s>,
         data: Data<'r>
     ) -> Response<'r> {
-        let mut response = match self.route(request, data).await {
+        match self.route(request, data).await {
             Outcome::Success(response) => response,
             Outcome::Forward((data, _)) if request.method() == Method::Head => {
                 info_!("Autohandling {} request.", "HEAD".primary().bold());
@@ -366,16 +389,7 @@ impl Rocket<Orbit> {
             }
             Outcome::Forward((_, status)) => self.handle_error(status, request).await,
             Outcome::Error(status) => self.handle_error(status, request).await,
-        };
-
-        // Set the cookies. Note that error responses will only include cookies
-        // set by the error handler. See `handle_error` for more.
-        let delta_jar = request.cookies().take_delta_jar();
-        for cookie in delta_jar.delta() {
-            response.adjoin_header(cookie);
         }
-
-        response
     }
 
     /// Tries to find a `Responder` for a given `request`. It does this by

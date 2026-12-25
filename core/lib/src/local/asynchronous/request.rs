@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::{Request, Data};
-use crate::http::{Status, Method};
+use crate::http::Method;
 use crate::http::uri::Origin;
 
 use super::{Client, LocalResponse};
@@ -76,27 +76,16 @@ impl<'c> LocalRequest<'c> {
 
     // Performs the actual dispatch.
     async fn _dispatch(mut self) -> LocalResponse<'c> {
-        // First, revalidate the URI, returning an error response (generated
-        // from an error catcher) immediately if it's invalid. If it's valid,
-        // then `request` already contains a correct URI.
         let rocket = self.client.rocket();
-        if let Err(ref invalid) = self.uri {
-            // The user may have changed the URI in the request in which case we
-            // _shouldn't_ error. Check that now and error only if not.
-            if self.inner().uri() == invalid {
-                error!("invalid request URI: {:?}", invalid.path());
-                return LocalResponse::new(self.request, move |req| {
-                    rocket.handle_error(Status::BadRequest, req)
-                }).await
-            }
-        }
-
-        // Actually dispatch the request.
-        let mut data = Data::local(self.data);
-        let token = rocket.preprocess_request(&mut self.request, &mut data).await;
-        let response = LocalResponse::new(self.request, move |req| {
-            rocket.dispatch(token, req, data)
-        }).await;
+        // Only reject a malformed URI if the caller hasn't corrected it.
+        let response = if matches!(&self.uri, Err(invalid) if self.inner().uri() == invalid) {
+            error!("invalid request URI: {:?}", self.inner().uri().path());
+            LocalResponse::new(self.request, |req| rocket.bad_request(req)).await
+        } else {
+            let mut data = Data::local(self.data);
+            let token = rocket.preprocess_request(&mut self.request, &mut data).await;
+            LocalResponse::new(self.request, |req| rocket.dispatch(token, req, data)).await
+        };
 
         // If the client is tracking cookies, updates the internal cookie jar
         // with the changes reflected by `response`.
