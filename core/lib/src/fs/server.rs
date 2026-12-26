@@ -63,11 +63,13 @@ use crate::fs::NamedFile;
 ///
 /// ## Relative Paths
 ///
-/// In the example above, `/static` is an absolute path. If your static files
-/// are stored relative to your crate and your project is managed by Rocket, use
-/// the [`relative!`] macro to obtain a path that is relative to your
-/// crate's root. For example, to serve files in the `static` subdirectory of
-/// your crate at `/`, you might write:
+/// To serve files from the `static` subdirectory of the current working
+/// directory, use `FileServer::from("static")`.
+///
+/// To serve files from the `static` subdirectory of your crate, use the
+/// [`relative!`] macro as in the example below. The macro expands to an
+/// absolute path at compile time. Moving the binary elsewhere has no effect
+/// on the path.
 ///
 /// ```rust,no_run
 /// # #[macro_use] extern crate rocket;
@@ -422,7 +424,7 @@ impl std::ops::BitOr for Options {
 }
 
 crate::export! {
-    /// Generates a crate-relative version of a path.
+    /// Prefixes a path with the absolute path to the crate root at compile time.
     ///
     /// This macro is primarily intended for use with [`FileServer`] to serve
     /// files from a path relative to the crate root.
