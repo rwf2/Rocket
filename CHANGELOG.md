@@ -153,6 +153,9 @@
 
     In all three cases, the call returned `Ok`.
 
+  * Improved the error message when a `FromFormField` implementation
+    returns a multipart field's data stream in `Self`.
+
   * All built-in [`FromForm`] implementations now handle errors involving
     the entire form. Previously, a truncated multipart form that failed to
     parse as a `Form<T>` could parse successfully as a `Form<Strict<T>>`.

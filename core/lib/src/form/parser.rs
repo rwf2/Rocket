@@ -185,6 +185,11 @@ impl<'r, 'i> MultipartParser<'r, 'i> {
             Ok(Some(field)) => field,
             Ok(None) => return None,
             Err(e) => {
+                if let multer::Error::LockFailure = e {
+                    error_!("The previous multipart field's data stream is still in use.");
+                    info_!("Drop it before returning from `from_data()` or `push_data()`.");
+                }
+
                 self.done = true;
                 return Some(Err(e.into()));
             }

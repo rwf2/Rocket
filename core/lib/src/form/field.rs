@@ -37,6 +37,13 @@ pub struct DataField<'r, 'i> {
     /// The request in which the form field was submitted.
     pub request: &'r Request<'i>,
     /// The raw data stream.
+    ///
+    /// Rocket parses multipart fields one at a time. As such, you must drop
+    /// the field's data stream before returning from
+    /// [`from_data()`](crate::form::FromFormField::from_data()) or
+    /// [`push_data()`](crate::form::FromForm::push_data()), even if you've
+    /// read it to completion. To use the data later, you can save it to a
+    /// [`TempFile`](crate::fs::TempFile), for instance.
     pub data: Data<'r>,
 }
 

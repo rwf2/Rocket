@@ -190,6 +190,9 @@ pub trait FromFormField<'v>: Send + Sized {
 
     /// Parse a value of `T` from a form data field.
     ///
+    /// The field's [data stream](DataField::data) must be dropped before
+    /// this method returns.
+    ///
     /// The default implementation returns an error of
     /// [`DataField::unexpected()`].
     async fn from_data(field: DataField<'v, '_>) -> Result<'v, Self> {
