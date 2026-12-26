@@ -59,6 +59,8 @@ pub enum TlsState {
     Handshaking(Accept<TcpStream>),
     /// TLS handshake completed successfully; we're getting payload data.
     Streaming(BareTlsStream<TcpStream>),
+    /// The handshake failed and the connection was dropped.
+    Failed,
 }
 
 /// TLS as ~configured by `TlsConfig` in `rocket` core.
@@ -162,16 +164,13 @@ impl Connection for TlsStream {
     }
 
     fn enable_nodelay(&self) -> io::Result<()> {
-        // If `Handshaking` is `None`, it either failed, so we returned an `Err`
-        // from `poll_accept()` and there's no connection to enable `NODELAY`
-        // on, or it succeeded, so we're in the `Streaming` stage and we have
-        // infallible access to the connection.
         match &self.state {
             TlsState::Handshaking(accept) => match accept.get_ref() {
                 None => Ok(()),
                 Some(s) => s.enable_nodelay(),
             },
-            TlsState::Streaming(stream) => stream.get_ref().0.enable_nodelay()
+            TlsState::Streaming(stream) => stream.get_ref().0.enable_nodelay(),
+            TlsState::Failed => Ok(()),
         }
     }
 
@@ -201,12 +200,14 @@ impl TlsStream {
                             self.state = TlsState::Streaming(stream);
                         }
                         Err(e) => {
+                            self.state = TlsState::Failed;
                             log::warn!("tls handshake with {} failed: {}", self.remote, e);
                             return Poll::Ready(Err(e));
                         }
                     }
                 },
                 TlsState::Streaming(ref mut stream) => return f(stream, cx),
+                TlsState::Failed => return Poll::Ready(Err(io::ErrorKind::NotConnected.into())),
             }
         }
     }
@@ -238,6 +239,7 @@ impl AsyncWrite for TlsStream {
                 None => Poll::Ready(Ok(())),
             }
             TlsState::Streaming(stream) => Pin::new(stream).poll_flush(cx),
+            TlsState::Failed => Poll::Ready(Ok(())),
         }
     }
 
@@ -248,6 +250,7 @@ impl AsyncWrite for TlsStream {
                 None => Poll::Ready(Ok(())),
             }
             TlsState::Streaming(stream) => Pin::new(stream).poll_shutdown(cx),
+            TlsState::Failed => Poll::Ready(Ok(())),
         }
     }
 }

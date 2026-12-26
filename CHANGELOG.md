@@ -138,6 +138,8 @@
   * `TCP_NODELAY`, previously set unconditionally, can now be disabled by
     setting [`nodelay`] to `false`.
 
+  * Fixed a panic when closing a connection after a failed TLS handshake.
+
   * Fixed three bugs in [`TempFile`] that could result in data loss.
 
     - `move_copy_to()` on a file buffered in memory deleted the file it had
