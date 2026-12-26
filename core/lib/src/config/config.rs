@@ -7,10 +7,13 @@ use serde::{Deserialize, Serialize};
 use yansi::{Paint, Style, Color::Primary};
 
 use crate::log::PaintExt;
-use crate::config::{LogLevel, Shutdown, Ident};
+use crate::config::{LogLevel, Shutdown, Ident, Http1};
 use crate::request::{self, Request, FromRequest};
 use crate::http::uncased::Uncased;
 use crate::data::Limits;
+
+#[cfg(feature = "http2")]
+use crate::config::Http2;
 
 #[cfg(feature = "tls")]
 use crate::config::TlsConfig;
@@ -126,6 +129,18 @@ pub struct Config {
     /// [RFC 9112 §9.6]: https://www.rfc-editor.org/rfc/rfc9112#section-9.6
     #[serde(default = "default_linger")]
     pub linger: u32,
+    /// Whether to set `TCP_NODELAY` on accepted connections. **(default: `true`)**
+    #[serde(default = "default_nodelay")]
+    #[serde(deserialize_with = "figment::util::bool_from_str_or_int")]
+    pub nodelay: bool,
+    /// HTTP/1 configuration. **(default: [`Http1::default()`])**
+    #[serde(default)]
+    pub http1: Http1,
+    /// HTTP/2 configuration. **(default: [`Http2::default()`])**
+    #[cfg(feature = "http2")]
+    #[cfg_attr(nightly, doc(cfg(feature = "http2")))]
+    #[serde(default)]
+    pub http2: Http2,
     /// The TLS configuration, if any. **(default: `None`)**
     #[cfg(feature = "tls")]
     #[cfg_attr(nightly, doc(cfg(feature = "tls")))]
@@ -219,6 +234,10 @@ impl Config {
             temp_dir: std::env::temp_dir().into(),
             keep_alive: 5,
             linger: default_linger(),
+            nodelay: default_nodelay(),
+            http1: Http1::default(),
+            #[cfg(feature = "http2")]
+            http2: Http2::default(),
             #[cfg(feature = "tls")]
             tls: None,
             #[cfg(feature = "secrets")]
@@ -438,7 +457,12 @@ impl Config {
 
         launch_meta_!("limits: {}", (&self.limits).paint(VAL));
         launch_meta_!("temp dir: {}", self.temp_dir.relative().display().paint(VAL));
-        launch_meta_!("http/2: {}", (cfg!(feature = "http2").paint(VAL)));
+        launch_meta_!("nodelay: {}", self.nodelay.paint(VAL));
+        launch_meta_!("http/1: {}", self.http1.paint(VAL));
+        #[cfg(feature = "http2")]
+        launch_meta_!("http/2: {}", self.http2.paint(VAL));
+        #[cfg(not(feature = "http2"))]
+        launch_meta_!("http/2: {}", "disabled".paint(VAL));
 
         match self.keep_alive {
             0 => launch_meta_!("keep-alive: {}", "disabled".paint(VAL)),
@@ -542,6 +566,15 @@ impl Config {
     /// The stringy parameter name for setting/extracting [`Config::linger`].
     pub const LINGER: &'static str = "linger";
 
+    /// The stringy parameter name for setting/extracting [`Config::nodelay`].
+    pub const NODELAY: &'static str = "nodelay";
+
+    /// The stringy parameter name for setting/extracting [`Config::http1`].
+    pub const HTTP1: &'static str = "http1";
+
+    /// The stringy parameter name for setting/extracting `Config::http2`.
+    pub const HTTP2: &'static str = "http2";
+
     /// The stringy parameter name for setting/extracting [`Config::ident`].
     pub const IDENT: &'static str = "ident";
 
@@ -572,14 +605,18 @@ impl Config {
     /// An array of all of the stringy parameter names.
     pub const PARAMETERS: &'static [&'static str] = &[
         Self::ADDRESS, Self::PORT, Self::WORKERS, Self::MAX_BLOCKING,
-        Self::KEEP_ALIVE, Self::LINGER, Self::IDENT, Self::IP_HEADER, Self::LIMITS,
-        Self::TLS, Self::SECRET_KEY, Self::TEMP_DIR, Self::LOG_LEVEL, Self::SHUTDOWN,
-        Self::CLI_COLORS,
+        Self::KEEP_ALIVE, Self::LINGER, Self::NODELAY, Self::HTTP1, Self::HTTP2,
+        Self::IDENT, Self::IP_HEADER, Self::LIMITS, Self::TLS, Self::SECRET_KEY,
+        Self::TEMP_DIR, Self::LOG_LEVEL, Self::SHUTDOWN, Self::CLI_COLORS,
     ];
 }
 
 fn default_linger() -> u32 {
     10
+}
+
+fn default_nodelay() -> bool {
+    true
 }
 
 impl Provider for Config {

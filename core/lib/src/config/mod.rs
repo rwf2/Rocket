@@ -113,8 +113,12 @@
 #[macro_use]
 mod ident;
 mod config;
+mod http1;
 mod shutdown;
 mod ip_header;
+
+#[cfg(feature = "http2")]
+mod http2;
 
 #[cfg(feature = "tls")]
 mod tls;
@@ -129,6 +133,10 @@ pub use config::Config;
 pub use crate::log::LogLevel;
 pub use shutdown::Shutdown;
 pub use ident::Ident;
+pub use http1::Http1;
+
+#[cfg(feature = "http2")]
+pub use http2::Http2;
 
 #[cfg(feature = "tls")]
 pub use tls::{TlsConfig, CipherSuite};
@@ -150,7 +158,7 @@ mod tests {
 
     use crate::log::LogLevel;
     use crate::data::{Limits, ToByteUnit};
-    use crate::config::Config;
+    use crate::config::{Config, Http1};
 
     #[test]
     fn test_figment_is_default() {
@@ -177,16 +185,64 @@ mod tests {
     }
 
     #[test]
-    fn test_missing_linger_is_default() {
+    fn test_missing_parameters_use_defaults() {
         use figment::{Provider, providers::Serialized};
 
-        // A complete configuration from before `linger` existed.
+        // A complete configuration from before these parameters existed.
         let data = Serialized::defaults(Config::default()).data().unwrap();
         let mut dict = data[&Profile::Default].clone();
         assert!(dict.remove(Config::LINGER).is_some());
+        assert!(dict.remove(Config::NODELAY).is_some());
+        assert!(dict.remove(Config::HTTP1).is_some());
+        #[cfg(feature = "http2")]
+        assert!(dict.remove(Config::HTTP2).is_some());
 
         let config: Config = Figment::from(Serialized::defaults(dict)).extract().unwrap();
         assert_eq!(config.linger, 10);
+        assert!(config.nodelay);
+        assert_eq!(config.http1.header_timeout, 30);
+        #[cfg(feature = "http2")] {
+            assert_eq!(config.http2.max_streams, 200);
+            assert_eq!(config.http2.header_limit, 32.kibibytes());
+            assert_eq!(config.http2.ping_timeout.get(), 20);
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "http2")]
+    fn test_http2_config() {
+        figment::Jail::expect_with(|jail| {
+            jail.create_file("Rocket.toml", r#"
+                [default.http2]
+                header_limit = "64KiB"
+            "#)?;
+
+            jail.set_env("ROCKET_HTTP2", "{max_streams=0, ping_timeout=10}");
+            let config = Config::from(Config::figment());
+            assert_eq!(config.http2.header_limit, 64.kibibytes());
+            assert_eq!(config.http2.max_streams, 0);
+            assert_eq!(config.http2.ping_timeout.get(), 10);
+            assert_eq!(Config::from(&config), config);
+            Ok(())
+        });
+    }
+
+    #[test]
+    #[cfg(feature = "http2")]
+    fn test_http2_limits() {
+        use crate::config::Http2;
+
+        for limit in [1, u32::MAX] {
+            let http2: Http2 = Figment::from(("header_limit", limit)).extract().unwrap();
+            assert_eq!(http2, Http2 { header_limit: limit.bytes(), ..Default::default() });
+        }
+
+        for limit in ["0", "4GiB"] {
+            let figment = Figment::from(("header_limit", limit));
+            assert!(figment.extract::<Http2>().is_err());
+        }
+
+        assert!(Figment::from(("ping_timeout", 0)).extract::<Http2>().is_err());
     }
 
     #[test]
@@ -219,6 +275,8 @@ mod tests {
                 workers = 20
                 keep_alive = 10
                 linger = 30
+                nodelay = 0
+                http1.header_timeout = 0
                 log_level = "off"
                 cli_colors = 0
             "#)?;
@@ -231,6 +289,8 @@ mod tests {
                 ident: ident!("Something Cool"),
                 keep_alive: 10,
                 linger: 30,
+                nodelay: false,
+                http1: Http1 { header_timeout: 0, ..Default::default() },
                 log_level: LogLevel::Off,
                 cli_colors: false,
                 ..Config::default()

@@ -684,24 +684,31 @@ impl Rocket<Orbit> {
         #[cfg(not(feature = "http2"))]
         let http1 = &mut builder;
 
-        let keep_alive = self.config.keep_alive;
+        let config = &self.config;
+        let seconds = |n: u32| (n != 0).then(|| Duration::from_secs(n as u64));
         http1.timer(TokioTimer::new())
-            .keep_alive(keep_alive != 0)
-            .preserve_header_case(true)
-            .header_read_timeout(Duration::from_secs(15));
+            .keep_alive(config.keep_alive != 0)
+            .header_read_timeout(seconds(config.http1.header_timeout));
 
-        #[cfg(feature = "http2")]
-        builder.http2()
-            .timer(TokioTimer::new())
-            .keep_alive_timeout(Duration::from_secs(20))
-            .keep_alive_interval(match keep_alive {
-                0 => None,
-                n => Some(Duration::from_secs(n as u64)),
-            });
+        #[cfg(feature = "http2")] {
+            let http2 = &config.http2;
+            let max_streams = (http2.max_streams != 0).then_some(http2.max_streams);
+            // `Http2` checks that the limit fits in a `u32` when deserializing.
+            let header_limit = http2.header_limit.as_u64() as u32;
+            builder.http2()
+                .timer(TokioTimer::new())
+                .max_concurrent_streams(max_streams)
+                .max_header_list_size(header_limit)
+                .keep_alive_timeout(Duration::from_secs(http2.ping_timeout.get() as u64))
+                .keep_alive_interval(seconds(config.keep_alive));
+        }
 
         let server = Arc::new(builder);
-        let linger = Duration::from_secs(self.config.linger as u64);
-        let incoming = Incoming::new(listener).nodelay(true).take_until(self.shutdown());
+        let linger = Duration::from_secs(config.linger as u64);
+        let incoming = Incoming::new(listener)
+            .nodelay(config.nodelay)
+            .take_until(self.shutdown());
+
         let mut incoming = pin!(incoming);
 
         while let Some(conn) = incoming.next().await.transpose()? {

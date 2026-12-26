@@ -31,6 +31,9 @@ values:
 | `ip_header`     | `string`, `false` | IP header to inspect to get [client's real IP]. | `"X-Real-IP"`           |
 | `keep_alive`    | `u32`             | [Keep-alive](#keep-alive) and HTTP/2 pings.     | `5`                     |
 | `linger`        | `u32`             | Linger time seconds; disabled when `0`.         | `10`                    |
+| `nodelay`       | `bool`            | Whether to set `TCP_NODELAY` on connections.    | `true`                  |
+| `http1`         | [`Http1`]         | HTTP/1 configuration.                           | [`Http1::default()`]    |
+| `http2`         | [`Http2`]         | HTTP/2 configuration.                           | [`Http2::default()`]    |
 | `log_level`     | [`LogLevel`]      | Max level to log. (off/normal/debug/critical)   | `normal`/`critical`     |
 | `cli_colors`    | `bool`            | Whether to use colors and emoji when logging.   | `true`                  |
 | `secret_key`    | [`SecretKey`]     | Secret key for signing and encrypting values.   | `None`                  |
@@ -71,6 +74,10 @@ profile supplant any values with the same name in any profile.
 [`Figment`]: @figment/struct.Figment.html
 [`Deserialize`]: @api/v0.5/rocket/serde/trait.Deserialize.html
 [`LogLevel`]: @api/v0.5/rocket/config/enum.LogLevel.html
+[`Http1`]: @api/v0.5/rocket/config/struct.Http1.html
+[`Http1::default()`]: @api/v0.5/rocket/config/struct.Http1.html#fields
+[`Http2`]: @api/v0.5/rocket/config/struct.Http2.html
+[`Http2::default()`]: @api/v0.5/rocket/config/struct.Http2.html#fields
 [`Limits`]: @api/v0.5/rocket/data/struct.Limits.html
 [`Limits::default()`]: @api/v0.5/rocket/data/struct.Limits.html#impl-Default-for-Limits
 [`SecretKey`]: @api/v0.5/rocket/config/struct.SecretKey.html
@@ -154,6 +161,7 @@ workers = 16
 max_blocking = 512
 keep_alive = 5
 linger = 10
+nodelay = true
 ident = "Rocket"
 ip_header = "X-Real-IP" # set to `false` to disable
 log_level = "normal"
@@ -162,6 +170,14 @@ cli_colors = true
 # NOTE: Don't (!) use this key! Generate your own and keep it private!
 #       e.g. via `head -c64 /dev/urandom | base64`
 secret_key = "hPrYyЭRiMyµ5sBB1π+CMæ1køFsåqKvBiQJxBVHQk="
+
+[default.http1]
+header_timeout = 30
+
+[default.http2]
+max_streams = 200
+header_limit = "32KiB"
+ping_timeout = 20
 
 [default.limits]
 form = "64 kB"
@@ -198,6 +214,7 @@ ROCKET_KEEP_ALIVE=1
 ROCKET_IDENT=Rocket
 ROCKET_IDENT="Hello Rocket"
 ROCKET_IDENT=false
+ROCKET_HTTP2='{header_limit="64KiB"}'
 ROCKET_TLS={certs="abc",key="foo/bar"}
 ROCKET_LIMITS={form="64 KiB"}
 ```
@@ -235,11 +252,54 @@ disables both HTTP/1 keep-alive and HTTP/2 pings.
 
 ### Connection Timeouts
 
-Rocket allows 15 seconds to read an HTTP/1 request's headers.
+By default, Rocket allows 30 seconds to read an HTTP/1 request's headers.
 When a connection is reused, this _includes_ the time spent waiting for the
 next request. For instance, if the browser in the example above waits 10
-seconds before issuing its second request, it has 5 seconds left to send
+seconds before issuing its second request, it has 20 seconds left to send
 the request's headers.
+
+To change this timeout, set `http1.header_timeout` to the desired number of
+seconds or to `0` to disable it entirely. Changing [`keep_alive`](#keep-alive)
+from `5` to `10`, for instance, has no effect on this timeout.
+
+An HTTP/2 connection, on the other hand, can remain idle indefinitely as
+long as the client responds to Rocket's pings. By default, Rocket waits 20
+seconds for a reply before closing the connection. The `http2.ping_timeout`
+parameter sets this timeout in seconds. It must be nonzero and has no effect
+when pings are disabled.
+
+### HTTP/2 Limits
+
+An HTTP/2 client can issue several requests _concurrently_ over a single
+connection. Each request is issued over its own _stream_. By default, Rocket
+allows up to `200` concurrent streams per connection. The headers of each
+request must total less than `32KiB`.
+
+If your application requires a particularly large `Authorization` header,
+for instance, you can increase `http2.header_limit`. Since the limit applies
+to _each_ stream, you may also wish to decrease `http2.max_streams`. Here's
+how we might double the header limit and halve the number of concurrent
+streams in `Rocket.toml`.
+
+```toml
+[default.http2]
+header_limit = "64KiB"
+max_streams = 100
+```
+
+Equivalently, we could have written `header_limit = 65536`. The header limit
+must be nonzero and less than 4GiB. Setting `max_streams` to `0` allows any
+number of concurrent streams. If the `http2` feature is disabled, the entire
+`http2` configuration is ignored.
+
+! note: How big is a header?
+
+  HTTP/2 counts the length in bytes of the header's name and value _after_
+  decompression, plus 32 bytes per header. Thus, the header `accept: */*`
+  counts as `6 + 3 + 32 = 41` bytes towards the limit.
+
+  Pseudo-headers such as `:method` and `:path` count, too. For instance,
+  `:method: GET` counts as `7 + 3 + 32 = 42` bytes.
 
 ### Limits
 

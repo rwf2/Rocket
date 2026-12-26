@@ -4,6 +4,20 @@
 
 ### Potentially Breaking Changes
 
+  * **Rocket now makes use of the `http1`, `http2`, and `nodelay`
+    configuration parameters.**
+
+    As a result, Rocket applications that use any of these names for their
+    own configuration may inadvertently configure Rocket or fail to launch.
+    For instance, setting `nodelay = false` will silently disable
+    `TCP_NODELAY` on incoming connections. With the `http2` feature enabled,
+    as it is by default, setting `http2 = true` will prevent Rocket from
+    launching altogether.
+
+    To resolve the conflict, rename the parameter. In the latter example,
+    change `http2 = true` to `app.http2 = true` in `Rocket.toml` and
+    extract the value via `figment.extract_inner("app.http2")`.
+
   * **A new [`data-form-buffer`] limit restricts the amount of data Rocket
     buffers for multipart forms.**
 
@@ -28,17 +42,27 @@
 
 ### Security Updates
 
-  * Rocket now uses Hyper's default HTTP/2 limits of 200 concurrent streams
-    per connection and 16KiB of headers per request.
+  * HTTP/2 connections are now limited to 200 concurrent streams by default.
+    To allow any number of concurrent streams, as before, set
+    [`http2.max_streams`] to `0`.
 
-    Previously, a client could open any number of streams on a single
-    connection, each with up to 16MiB of headers. The 16KiB limit applies to
-    the entire set of headers after decompression. Requests with large
-    `Authorization` headers, for instance, may now be rejected.
+  * The default limit on the combined size of an HTTP/2 request's headers
+    was reduced from 16MiB to 32KiB.
 
-  * Rocket now allows 15 seconds to read the headers of an HTTP/1 request.
-    This includes the time spent waiting for the next request on the same
-    connection. Previously, Rocket waited indefinitely.
+    The limit applies after decompression. A request with a large
+    `Authorization` header, for instance, may now fail with a
+    `431 Request Header Fields Too Large`. To accept such requests,
+    increase [`http2.header_limit`].
+
+  * By default, Rocket now closes an HTTP/1 connection if it hasn't received
+    all of a request's headers within 30 seconds.
+
+    On a kept-alive connection, this includes the wait for the next request.
+    Previously, a client could keep such a connection open indefinitely
+    without sending another byte.
+
+    The timeout is configurable via [`http1.header_timeout`]. A value of `0`
+    disables the timeout.
 
     Connection timeouts reported by Hyper are now logged at the `debug` level.
 
@@ -106,6 +130,13 @@
     borrowed from the request.
 
 ### Fixes and Improvements
+
+  * The new [`http2.ping_timeout`] configuration parameter sets the number of
+    seconds Rocket waits for a client to acknowledge an HTTP/2 keep-alive
+    ping. The default is `20`, as before.
+
+  * `TCP_NODELAY`, previously set unconditionally, can now be disabled by
+    setting [`nodelay`] to `false`.
 
   * Fixed three bugs in [`TempFile`] that could result in data loss.
 
@@ -182,6 +213,11 @@
   * [`uri!`] no longer panics when appending the query or fragment of a
     `Reference` parsed at run time.
 
+[`http2.max_streams`]: https://api.rocket.rs/v0.5/rocket/config/struct.Http2.html#structfield.max_streams
+[`http2.header_limit`]: https://api.rocket.rs/v0.5/rocket/config/struct.Http2.html#structfield.header_limit
+[`http1.header_timeout`]: https://api.rocket.rs/v0.5/rocket/config/struct.Http1.html#structfield.header_timeout
+[`http2.ping_timeout`]: https://api.rocket.rs/v0.5/rocket/config/struct.Http2.html#structfield.ping_timeout
+[`nodelay`]: https://api.rocket.rs/v0.5/rocket/struct.Config.html#structfield.nodelay
 [`data-form-buffer`]: https://rocket.rs/v0.5/guide/requests/#multipart
 
 # Version 0.5.4 (Nov 19, 2026)
