@@ -114,9 +114,9 @@ pub struct TlsConfig {
 ///
 ///   * `ca_certs`
 ///
-///     A required path to a PEM file or raw bytes to a DER-encoded X.509 TLS
-///     certificate chain for the certificate authority to verify client
-///     certificates against. When a path is configured in a file, such as
+///     A path to a PEM file containing one or more CA certificates, or the
+///     contents of the file as bytes. Rocket trusts each CA to verify client
+///     certificates. When a path is configured in a file, such as
 ///     `Rocket.toml`, relative paths are interpreted as relative to the source
 ///     file's directory.
 ///
@@ -169,10 +169,7 @@ pub struct TlsConfig {
 #[cfg(feature = "mtls")]
 #[cfg_attr(nightly, doc(cfg(feature = "mtls")))]
 pub struct MutualTls {
-    /// Path to a PEM file with, or raw bytes for, DER-encoded Certificate
-    /// Authority certificates which will be used to verify client-presented
-    /// certificates.
-    // TODO: We should support more than one root.
+    /// Path to the trusted CA certificates in PEM format, or the PEM bytes.
     pub(crate) ca_certs: Either<RelativePathBuf, Vec<u8>>,
     /// Whether the client is required to present a certificate.
     ///
@@ -548,13 +545,10 @@ impl TlsConfig {
 
 #[cfg(feature = "mtls")]
 impl MutualTls {
-    /// Constructs a `MutualTls` from a path to a PEM file with a certificate
-    /// authority `ca_certs` DER-encoded X.509 TLS certificate chain. This
-    /// method does no validation; it simply creates a structure suitable for
-    /// passing into a [`TlsConfig`].
+    /// Constructs a `MutualTls` from a path to a PEM file containing one or
+    /// more trusted CA certificates.
     ///
-    /// These certificates will be used to verify client-presented certificates
-    /// in TLS connections.
+    /// This method does no validation. Rocket loads the certificates at launch.
     ///
     /// # Example
     ///
@@ -570,13 +564,10 @@ impl MutualTls {
         }
     }
 
-    /// Constructs a `MutualTls` from a byte buffer to a certificate authority
-    /// `ca_certs` DER-encoded X.509 TLS certificate chain. This method does no
-    /// validation; it simply creates a structure suitable for passing into a
-    /// [`TlsConfig`].
+    /// Constructs a `MutualTls` from a byte slice containing one or more
+    /// trusted CA certificates in PEM format.
     ///
-    /// These certificates will be used to verify client-presented certificates
-    /// in TLS connections.
+    /// This method does no validation. Rocket loads the certificates at launch.
     ///
     /// # Example
     ///

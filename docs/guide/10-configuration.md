@@ -418,13 +418,14 @@ enabled and support configured via the `tls.mutual` config parameter:
 
    This implicitly enables the `tls` feature.
 
-  2. Configure a CA certificate chain via the `tls.mutual.ca_certs`
-     configuration parameter. With the default provider, this can be done via
-     `Rocket.toml` as:
+  2. Set `tls.mutual.ca_certs` in `Rocket.toml` to the path to a PEM file
+     containing the CA certificates used to verify client certificates.
+     To trust more than one CA, concatenate their certificates into a
+     single PEM bundle.
 
    ```toml,ignore
    [default.tls.mutual]
-   ca_certs = "path/to/ca_certs.pem" # Path or bytes to DER-encoded X.509 TLS cert chain.
+   ca_certs = "path/to/ca_certs.pem" # required
    mandatory = true                  # when absent, defaults to false
    ```
 
@@ -433,7 +434,7 @@ The `tls.mutual` parameter is expected to be a dictionary that deserializes into
 
 | key         | required  | type                                                        |
 |-------------|-----------|-------------------------------------------------------------|
-| `ca_certs`  | **_yes_** | Path or bytes to DER-encoded X.509 TLS cert chain.          |
+| `ca_certs`  | **_yes_** | Path to a PEM bundle of CA certificates, or the PEM bytes.  |
 | `mandatory` | no        | Boolean controlling whether the client _must_ authenticate. |
 
 [`MutualTls`]: @api/v0.5/rocket/config/struct.MutualTls.html
