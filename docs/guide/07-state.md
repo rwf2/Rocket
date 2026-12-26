@@ -312,11 +312,17 @@ features = ["sqlx_sqlite"]
 
 While [`rocket_db_pools`] provides support for `async` ORMs and should thus be
 the preferred solution, Rocket also provides support for synchronous, blocking
-ORMs like [Diesel] via the [`rocket_sync_db_pools`] library, which you may wish
-to explore. Usage is similar, but not identical, to `rocket_db_pools`. See the
-crate docs for complete usage details.
+ORMs via the [`rocket_sync_db_pools`] library, which you may wish to explore.
+Usage is similar, but not identical, to `rocket_db_pools`. See the crate docs
+for complete usage details.
+
+[Diesel] is supported by both libraries. For asynchronous access to PostgreSQL
+or MySQL via [`diesel-async`], enable the `diesel_postgres` or `diesel_mysql`
+feature of `rocket_db_pools`, respectively. To use Diesel synchronously with
+either database or with SQLite, use `rocket_sync_db_pools`.
 
 [`rocket_sync_db_pools`]: @api/v0.5/rocket_sync_db_pools/index.html
+[`diesel-async`]: @api/v0.5/rocket_db_pools/diesel/index.html
 [diesel]: https://diesel.rs/
 
 ### Examples
