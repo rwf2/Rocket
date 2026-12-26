@@ -36,10 +36,10 @@ pin_project! {
     ///
     /// struct MyStream<S>(S);
     ///
-    /// impl<'r, S: Stream<Item = String>> Responder<'r, 'r> for MyStream<S>
-    ///     where S: Send + 'r
+    /// impl<'r, 'o: 'r, S: Stream<Item = String>> Responder<'r, 'o> for MyStream<S>
+    ///     where S: Send + 'o
     /// {
-    ///     fn respond_to(self, _: &'r Request<'_>) -> response::Result<'r> {
+    ///     fn respond_to(self, _: &'r Request<'_>) -> response::Result<'o> {
     ///         Response::build()
     ///             .header(ContentType::Text)
     ///             .streamed_body(ReaderStream::from(self.0.map(Cursor::new)))
@@ -139,10 +139,10 @@ impl<S: Stream> From<S> for ReaderStream<S> {
     }
 }
 
-impl<'r, S: Stream> Responder<'r, 'r> for ReaderStream<S>
-    where S: Send + 'r, S::Item: AsyncRead + Send,
+impl<'r, 'o: 'r, S: Stream> Responder<'r, 'o> for ReaderStream<S>
+    where S: Send + 'o, S::Item: AsyncRead + Send
 {
-    fn respond_to(self, _: &'r Request<'_>) -> response::Result<'r> {
+    fn respond_to(self, _: &'r Request<'_>) -> response::Result<'o> {
         Response::build()
             .streamed_body(self)
             .ok()

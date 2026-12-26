@@ -5,6 +5,7 @@
 
 use rocket::{Request, State};
 use rocket::response::{Responder, Result};
+use rocket::response::stream::{ByteStream, Event, EventStream, One, ReaderStream, TextStream};
 
 struct SomeState;
 
@@ -27,4 +28,12 @@ fn unit_state(state: &State<SomeState>) -> CustomResponder<()> {
 #[get("/string_state")]
 fn string_state(state: &State<SomeState>) -> CustomResponder<String> {
     CustomResponder { responder: "".to_string(), state: &*state }
+}
+
+#[derive(Responder)]
+enum StreamResponse<'a> {
+    Reader(ReaderStream<One<&'a [u8]>>),
+    Bytes(ByteStream<One<&'a [u8]>>),
+    Text(TextStream<One<&'a str>>),
+    Events(EventStream<One<Event>>),
 }

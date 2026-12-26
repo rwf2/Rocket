@@ -140,6 +140,10 @@
 
   * Fixed a panic when closing a connection after a failed TLS handshake.
 
+  * Fixed a lifetime restriction that prevented deriving `Responder` for
+    types containing a `ReaderStream`, `ByteStream`, `TextStream`, or
+    `EventStream`.
+
   * Fixed three bugs in [`TempFile`] that could result in data loss.
 
     - `move_copy_to()` on a file buffered in memory deleted the file it had
