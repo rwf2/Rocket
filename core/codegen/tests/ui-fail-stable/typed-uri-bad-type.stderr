@@ -2,13 +2,19 @@ error[E0271]: type mismatch resolving `<String as FromParam<'_>>::Error == &str`
   --> tests/ui-fail-stable/typed-uri-bad-type.rs:24:37
    |
 24 | fn optionals(id: Option<i32>, name: Result<String, &str>) {  }
-   |                                     ^^^^^^ expected `&str`, found `Infallible`
+   |                                     ^^^^^^ expected `&str`, found `!`
+   |
+   = note: expected reference `&str`
+                   found type `!`
 
 error[E0271]: type mismatch resolving `<String as FromParam<'_>>::Error == &str`
   --> tests/ui-fail-stable/typed-uri-bad-type.rs:24:37
    |
 24 | fn optionals(id: Option<i32>, name: Result<String, &str>) {  }
-   |                                     ^^^^^^^^^^^^^^^^^^^^ expected `&str`, found `Infallible`
+   |                                     ^^^^^^^^^^^^^^^^^^^^ expected `&str`, found `!`
+   |
+   = note: expected reference `&str`
+                   found type `!`
 
 error[E0277]: the trait bound `usize: FromUriParam<rocket::http::uri::fmt::Path, &str>` is not satisfied
   --> tests/ui-fail-stable/typed-uri-bad-type.rs:15:15
@@ -491,6 +497,8 @@ help: the following other types implement trait `rocket::http::uri::fmt::ValidRo
 note: required by a bound in `rocket::http::uri::fmt::RouteUriBuilder::with_prefix`
   --> $WORKSPACE/core/http/src/uri/fmt/formatter.rs
    |
+   | impl RouteUriBuilder {
+...
    |     pub fn with_prefix<P: ValidRoutePrefix>(self, p: P) -> PrefixedRouteUri<P::Output> {
    |                           ^^^^^^^^^^^^^^^^ required by this bound in `RouteUriBuilder::with_prefix`
 
@@ -542,6 +550,8 @@ help: the following other types implement trait `rocket::http::uri::fmt::ValidRo
 note: required by a bound in `rocket::http::uri::fmt::RouteUriBuilder::with_prefix`
   --> $WORKSPACE/core/http/src/uri/fmt/formatter.rs
    |
+   | impl RouteUriBuilder {
+...
    |     pub fn with_prefix<P: ValidRoutePrefix>(self, p: P) -> PrefixedRouteUri<P::Output> {
    |                           ^^^^^^^^^^^^^^^^ required by this bound in `RouteUriBuilder::with_prefix`
 
@@ -600,8 +610,9 @@ help: the following other types implement trait `rocket::http::uri::fmt::ValidRo
 note: required by a bound in `rocket::http::uri::fmt::RouteUriBuilder::with_suffix`
   --> $WORKSPACE/core/http/src/uri/fmt/formatter.rs
    |
+   | impl RouteUriBuilder {
+...
    |     pub fn with_suffix<S>(self, suffix: S) -> SuffixedRouteUri<S::Output>
-   |            ----------- required by a bound in this associated function
    |         where S: ValidRouteSuffix<Origin<'static>>
    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `RouteUriBuilder::with_suffix`
 
@@ -660,8 +671,9 @@ help: the following other types implement trait `rocket::http::uri::fmt::ValidRo
 note: required by a bound in `rocket::http::uri::fmt::RouteUriBuilder::with_suffix`
   --> $WORKSPACE/core/http/src/uri/fmt/formatter.rs
    |
+   | impl RouteUriBuilder {
+...
    |     pub fn with_suffix<S>(self, suffix: S) -> SuffixedRouteUri<S::Output>
-   |            ----------- required by a bound in this associated function
    |         where S: ValidRouteSuffix<Origin<'static>>
    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `RouteUriBuilder::with_suffix`
 

@@ -166,6 +166,9 @@ error[E0308]: mismatched types
 error[E0308]: mismatched types
   --> tests/ui-fail-stable/async-entry.rs:35:9
    |
+33 |     async fn rocket() -> String {
+   |                          ------ expected due to this
+34 |         let _ = rocket::build().launch().await;
 35 |         rocket::build()
    |         ^^^^^^^^^^^^^^^ expected `String`, found `Rocket<Build>`
    |
@@ -175,6 +178,9 @@ error[E0308]: mismatched types
 error[E0308]: mismatched types
   --> tests/ui-fail-stable/async-entry.rs:44:9
    |
+42 |     async fn rocket() -> _ {
+   |                          - expected due to this
+43 |         let _ = rocket::build().launch().await;
 44 |         "hi".to_string()
    |         ^^^^^^^^^^^^^^^^ expected `Rocket<Build>`, found `String`
    |

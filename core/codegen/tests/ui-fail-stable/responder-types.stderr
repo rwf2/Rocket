@@ -38,6 +38,8 @@ error[E0277]: the trait bound `Header<'_>: From<u8>` is not satisfied
 note: required by a bound in `rocket::Response::<'r>::set_header`
   --> $WORKSPACE/core/lib/src/response/response.rs
    |
+   | impl<'r> Response<'r> {
+...
    |     pub fn set_header<'h: 'r, H: Into<Header<'h>>>(&mut self, header: H) -> bool {
    |                                  ^^^^^^^^^^^^^^^^ required by this bound in `Response::<'r>::set_header`
 
@@ -81,6 +83,8 @@ error[E0277]: the trait bound `Header<'_>: From<u8>` is not satisfied
 note: required by a bound in `rocket::Response::<'r>::set_header`
   --> $WORKSPACE/core/lib/src/response/response.rs
    |
+   | impl<'r> Response<'r> {
+...
    |     pub fn set_header<'h: 'r, H: Into<Header<'h>>>(&mut self, header: H) -> bool {
    |                                  ^^^^^^^^^^^^^^^^ required by this bound in `Response::<'r>::set_header`
 
@@ -107,6 +111,8 @@ error[E0277]: the trait bound `Header<'_>: From<std::string::String>` is not sat
 note: required by a bound in `rocket::Response::<'r>::set_header`
   --> $WORKSPACE/core/lib/src/response/response.rs
    |
+   | impl<'r> Response<'r> {
+...
    |     pub fn set_header<'h: 'r, H: Into<Header<'h>>>(&mut self, header: H) -> bool {
    |                                  ^^^^^^^^^^^^^^^^ required by this bound in `Response::<'r>::set_header`
 
@@ -131,6 +137,8 @@ error[E0277]: the trait bound `usize: Responder<'_, '_>` is not satisfied
 note: required by a bound in `route::handler::<impl Outcome<rocket::Response<'o>, Status, (rocket::Data<'o>, Status)>>::from`
   --> $WORKSPACE/core/lib/src/route/handler.rs
    |
+   | impl<'r, 'o: 'r> Outcome<'o> {
+...
    |     pub fn from<R: Responder<'r, 'o>>(req: &'r Request<'_>, responder: R) -> Outcome<'r> {
    |                    ^^^^^^^^^^^^^^^^^ required by this bound in `route::handler::<impl Outcome<Response<'o>, Status, (Data<'o>, Status)>>::from`
    = note: this error originates in the attribute macro `get` (in Nightly builds, run with -Z macro-backtrace for more info)

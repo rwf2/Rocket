@@ -23,6 +23,8 @@ help: the trait `UriDisplay<rocket::http::uri::fmt::Query>` is not implemented f
 note: required by a bound in `rocket::http::uri::fmt::Formatter::<'i, P>::write_value`
  --> $WORKSPACE/core/http/src/uri/fmt/formatter.rs
   |
+  | impl<'i, P: Part> Formatter<'i, P> {
+...
   |     pub fn write_value<T: UriDisplay<P>>(&mut self, value: T) -> fmt::Result {
   |                           ^^^^^^^^^^^^^ required by this bound in `Formatter::<'i, P>::write_value`
 
@@ -51,6 +53,8 @@ help: the trait `UriDisplay<rocket::http::uri::fmt::Query>` is not implemented f
 note: required by a bound in `rocket::http::uri::fmt::Formatter::<'_, rocket::http::uri::fmt::Query>::write_named_value`
   --> $WORKSPACE/core/http/src/uri/fmt/formatter.rs
    |
+   | impl Formatter<'_, Query> {
+...
    |     pub fn write_named_value<T: UriDisplay<Query>>(&mut self, name: &str, value: T) -> fmt::Result {
    |                                 ^^^^^^^^^^^^^^^^^ required by this bound in `Formatter::<'_, Query>::write_named_value`
 
@@ -79,6 +83,8 @@ help: the trait `UriDisplay<rocket::http::uri::fmt::Query>` is not implemented f
 note: required by a bound in `rocket::http::uri::fmt::Formatter::<'_, rocket::http::uri::fmt::Query>::write_named_value`
   --> $WORKSPACE/core/http/src/uri/fmt/formatter.rs
    |
+   | impl Formatter<'_, Query> {
+...
    |     pub fn write_named_value<T: UriDisplay<Query>>(&mut self, name: &str, value: T) -> fmt::Result {
    |                                 ^^^^^^^^^^^^^^^^^ required by this bound in `Formatter::<'_, Query>::write_named_value`
 
@@ -109,6 +115,8 @@ help: the trait `UriDisplay<rocket::http::uri::fmt::Query>` is not implemented f
 note: required by a bound in `rocket::http::uri::fmt::Formatter::<'i, P>::write_value`
   --> $WORKSPACE/core/http/src/uri/fmt/formatter.rs
    |
+   | impl<'i, P: Part> Formatter<'i, P> {
+...
    |     pub fn write_value<T: UriDisplay<P>>(&mut self, value: T) -> fmt::Result {
    |                           ^^^^^^^^^^^^^ required by this bound in `Formatter::<'i, P>::write_value`
 
@@ -139,6 +147,8 @@ help: the trait `UriDisplay<rocket::http::uri::fmt::Query>` is not implemented f
 note: required by a bound in `rocket::http::uri::fmt::Formatter::<'_, rocket::http::uri::fmt::Query>::write_named_value`
   --> $WORKSPACE/core/http/src/uri/fmt/formatter.rs
    |
+   | impl Formatter<'_, Query> {
+...
    |     pub fn write_named_value<T: UriDisplay<Query>>(&mut self, name: &str, value: T) -> fmt::Result {
    |                                 ^^^^^^^^^^^^^^^^^ required by this bound in `Formatter::<'_, Query>::write_named_value`
 
@@ -169,6 +179,8 @@ help: the trait `UriDisplay<rocket::http::uri::fmt::Query>` is not implemented f
 note: required by a bound in `rocket::http::uri::fmt::Formatter::<'_, rocket::http::uri::fmt::Query>::write_named_value`
   --> $WORKSPACE/core/http/src/uri/fmt/formatter.rs
    |
+   | impl Formatter<'_, Query> {
+...
    |     pub fn write_named_value<T: UriDisplay<Query>>(&mut self, name: &str, value: T) -> fmt::Result {
    |                                 ^^^^^^^^^^^^^^^^^ required by this bound in `Formatter::<'_, Query>::write_named_value`
 
@@ -200,6 +212,8 @@ help: the following other types implement trait `UriDisplay<P>`
 note: required by a bound in `rocket::http::uri::fmt::Formatter::<'i, P>::write_value`
   --> $WORKSPACE/core/http/src/uri/fmt/formatter.rs
    |
+   | impl<'i, P: Part> Formatter<'i, P> {
+...
    |     pub fn write_value<T: UriDisplay<P>>(&mut self, value: T) -> fmt::Result {
    |                           ^^^^^^^^^^^^^ required by this bound in `Formatter::<'i, P>::write_value`
    = note: this error originates in the derive macro `UriDisplayPath` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -18,6 +18,8 @@ help: the trait `Pool` is implemented for `deadpool::managed::pool::Pool<M, C>`
 note: required by a bound in `rocket_db_pools::Database::Pool`
  --> $WORKSPACE/contrib/db_pools/lib/src/database.rs
   |
+  | pub trait Database: From<Self::Pool> + DerefMut<Target = Self::Pool> + Send + Sync + 'static {
+...
   |     type Pool: Pool;
   |                ^^^^ required by this bound in `Database::Pool`
 
@@ -36,5 +38,7 @@ help: the trait `Pool` is implemented for `deadpool::managed::pool::Pool<M, C>`
 note: required by a bound in `rocket_db_pools::Database::Pool`
   --> $WORKSPACE/contrib/db_pools/lib/src/database.rs
    |
+   | pub trait Database: From<Self::Pool> + DerefMut<Target = Self::Pool> + Send + Sync + 'static {
+...
    |     type Pool: Pool;
    |                ^^^^ required by this bound in `Database::Pool`

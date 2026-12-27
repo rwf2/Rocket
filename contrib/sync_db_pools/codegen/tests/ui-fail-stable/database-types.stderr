@@ -115,7 +115,7 @@ error[E0599]: the associated function or constant `fairing` exists for struct `r
   |
  ::: $RUST/alloc/src/vec/mod.rs
   |
-  | pub struct Vec<T, #[unstable(feature = "allocator_api", issue = "32838")] A: Allocator = Global> {
+  | pub struct Vec<T, #[stable(feature = "allocator_api", since = "1.100.0")] A: Allocator = Global> {
   | ------------------------------------------------------------------------------------------------ doesn't satisfy `Vec<i32>: Poolable`
   |
   = note: the following trait bounds were not satisfied:
@@ -129,7 +129,7 @@ error[E0599]: the method `run` exists for struct `rocket_sync_db_pools::Connecti
   |
  ::: $RUST/alloc/src/vec/mod.rs
   |
-  | pub struct Vec<T, #[unstable(feature = "allocator_api", issue = "32838")] A: Allocator = Global> {
+  | pub struct Vec<T, #[stable(feature = "allocator_api", since = "1.100.0")] A: Allocator = Global> {
   | ------------------------------------------------------------------------------------------------ doesn't satisfy `Vec<i32>: Poolable`
   |
   = note: the following trait bounds were not satisfied:
@@ -143,7 +143,7 @@ error[E0599]: the associated function or constant `get_one` exists for struct `r
   |
  ::: $RUST/alloc/src/vec/mod.rs
   |
-  | pub struct Vec<T, #[unstable(feature = "allocator_api", issue = "32838")] A: Allocator = Global> {
+  | pub struct Vec<T, #[stable(feature = "allocator_api", since = "1.100.0")] A: Allocator = Global> {
   | ------------------------------------------------------------------------------------------------ doesn't satisfy `Vec<i32>: Poolable`
   |
   = note: the following trait bounds were not satisfied:
@@ -225,7 +225,7 @@ error[E0599]: the associated function or constant `pool` exists for struct `rock
   |
  ::: $RUST/alloc/src/vec/mod.rs
   |
-  | pub struct Vec<T, #[unstable(feature = "allocator_api", issue = "32838")] A: Allocator = Global> {
+  | pub struct Vec<T, #[stable(feature = "allocator_api", since = "1.100.0")] A: Allocator = Global> {
   | ------------------------------------------------------------------------------------------------ doesn't satisfy `Vec<i32>: Poolable`
   |
   = note: the following trait bounds were not satisfied:
@@ -244,7 +244,7 @@ error[E0599]: the associated function or constant `from_request` exists for stru
   |
  ::: $RUST/alloc/src/vec/mod.rs
   |
-  | pub struct Vec<T, #[unstable(feature = "allocator_api", issue = "32838")] A: Allocator = Global> {
+  | pub struct Vec<T, #[stable(feature = "allocator_api", since = "1.100.0")] A: Allocator = Global> {
   | ------------------------------------------------------------------------------------------------ doesn't satisfy `Vec<i32>: Poolable`
   |
   = note: the following trait bounds were not satisfied:
@@ -264,7 +264,7 @@ error[E0599]: the associated function or constant `abort` exists for struct `roc
   |
  ::: $RUST/alloc/src/vec/mod.rs
   |
-  | pub struct Vec<T, #[unstable(feature = "allocator_api", issue = "32838")] A: Allocator = Global> {
+  | pub struct Vec<T, #[stable(feature = "allocator_api", since = "1.100.0")] A: Allocator = Global> {
   | ------------------------------------------------------------------------------------------------ doesn't satisfy `Vec<i32>: Poolable`
   |
   = note: the following trait bounds were not satisfied:

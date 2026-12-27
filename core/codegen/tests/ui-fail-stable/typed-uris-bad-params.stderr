@@ -276,10 +276,16 @@ error[E0271]: type mismatch resolving `<String as FromParam<'_>>::Error == &str`
   --> tests/ui-fail-stable/typed-uris-bad-params.rs:17:37
    |
 17 | fn optionals(id: Option<i32>, name: Result<String, &str>) {  }
-   |                                     ^^^^^^ expected `&str`, found `Infallible`
+   |                                     ^^^^^^ expected `&str`, found `!`
+   |
+   = note: expected reference `&str`
+                   found type `!`
 
 error[E0271]: type mismatch resolving `<String as FromParam<'_>>::Error == &str`
   --> tests/ui-fail-stable/typed-uris-bad-params.rs:17:37
    |
 17 | fn optionals(id: Option<i32>, name: Result<String, &str>) {  }
-   |                                     ^^^^^^^^^^^^^^^^^^^^ expected `&str`, found `Infallible`
+   |                                     ^^^^^^^^^^^^^^^^^^^^ expected `&str`, found `!`
+   |
+   = note: expected reference `&str`
+                   found type `!`
