@@ -645,7 +645,7 @@ feature:
 
 ```toml
 ## in Cargo.toml
-rocket = { version = "0.5.4", features = ["secrets"] }
+rocket = { version = "0.5.5", features = ["secrets"] }
 ```
 
 The API for retrieving, adding, and removing private cookies is identical except
@@ -824,7 +824,7 @@ complete example.
   feature can be enabled in the `Cargo.toml`:
 
   ```toml
-  rocket = { version = "0.5.4", features = ["json"] }
+  rocket = { version = "0.5.5", features = ["json"] }
   ```
 
 ### Temporary Files

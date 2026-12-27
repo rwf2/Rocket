@@ -47,7 +47,7 @@ Now, add Rocket as a dependency in your `Cargo.toml`:
 
 ```toml
 [dependencies]
-rocket = "0.5.4"
+rocket = "0.5.5"
 ```
 
 ! warning: Development versions must be _git_ dependencies.

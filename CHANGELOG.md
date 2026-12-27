@@ -1,4 +1,8 @@
-# Version 0.5.5 (unreleased)
+# Version 0.5.5 (Dec 27, 2026)
+
+This release contains the following crate updates:
+
+  - `rocket` `0.5.5`
 
 ## [`rocket`](https://api.rocket.rs/v0.5/rocket/) `0.5.5`
 
