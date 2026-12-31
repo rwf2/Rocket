@@ -127,7 +127,10 @@ impl Bind for DefaultListener {
 
     fn bind_endpoint(rocket: &Rocket<Ignite>) -> Result<Endpoint, Self::Error> {
         let config: Config = rocket.figment().extract()?;
-        Ok(config.address)
+        match config.address {
+            Endpoint::Tcp(_) => Ok(TcpListener::bind_endpoint(rocket)?),
+            endpoint => Ok(endpoint),
+        }
     }
 }
 
